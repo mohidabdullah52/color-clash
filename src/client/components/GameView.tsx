@@ -594,7 +594,7 @@ export function GameView({
               isMe
                 ? wasSkipped
                   ? `You drew +${count} — skipped!`
-                  : `You drew +${count} — play a card!`
+                  : `You drew +${count} — play or skip!`
                 : wasSkipped
                   ? `${nameOf(evt.playerId)} drew +${count} — skipped!`
                   : `${nameOf(evt.playerId)} drew +${count}`,
@@ -1250,7 +1250,7 @@ export function GameView({
                   className="chunky-btn chunky-blue action-btn-sm"
                   onClick={() => send({ type: "pass_turn" })}
                 >
-                  {game.bonusCardId ? "KEEP BONUS" : "END TURN"}
+                  {game.bonusCardId ? "KEEP BONUS" : "SKIP"}
                 </button>
                 {renderEmojiControl(false)}
                 {canCallUno && (
@@ -1319,7 +1319,7 @@ export function GameView({
                 className="chunky-btn chunky-blue action-btn-sm"
                 onClick={() => send({ type: "pass_turn" })}
               >
-                {game.bonusCardId ? "KEEP BONUS" : "END TURN"}
+                {game.bonusCardId ? "KEEP BONUS" : "SKIP"}
               </button>
             ) : (
               <button
