@@ -36,6 +36,17 @@ function jsonWithHeaders(body: unknown, status = 200): Response {
   });
 }
 
+function doErrorResponse(err: unknown): Response {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.toLowerCase().includes("exceeded allowed volume") || msg.toLowerCase().includes("free tier")) {
+    return jsonWithHeaders(
+      { error: "Daily Cloudflare free-tier limit reached. Please try again after 00:00 UTC." },
+      503
+    );
+  }
+  return jsonWithHeaders({ error: "Room service temporarily unavailable." }, 502);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -99,21 +110,26 @@ export default {
       const id = env.ROOM.idFromName(code);
       const stub = env.ROOM.get(id);
 
-      const initRes = await stub.fetch(
-        new Request(`https://room.internal/init`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            code,
-            solo,
-            botCount,
-            botDifficulty,
-            handSize,
-            hostName,
-            hostToken,
-          }),
-        })
-      );
+      let initRes: Response;
+      try {
+        initRes = await stub.fetch(
+          new Request(`https://room.internal/init`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              code,
+              solo,
+              botCount,
+              botDifficulty,
+              handSize,
+              hostName,
+              hostToken,
+            }),
+          })
+        );
+      } catch (err) {
+        return doErrorResponse(err);
+      }
 
       if (!initRes.ok) {
         const text = await initRes.text();
@@ -132,7 +148,11 @@ export default {
       }
       const id = env.ROOM.idFromName(code);
       const stub = env.ROOM.get(id);
-      return stub.fetch(new Request(`https://room.internal/info`));
+      try {
+        return await stub.fetch(new Request(`https://room.internal/info`));
+      } catch (err) {
+        return doErrorResponse(err);
+      }
     }
 
     // /api/rooms/:code/ws
@@ -148,11 +168,15 @@ export default {
       }
       const id = env.ROOM.idFromName(code);
       const stub = env.ROOM.get(id);
-      return stub.fetch(
-        new Request(`https://room.internal/ws?code=${encodeURIComponent(code)}`, {
-          headers: request.headers,
-        })
-      );
+      try {
+        return await stub.fetch(
+          new Request(`https://room.internal/ws?code=${encodeURIComponent(code)}`, {
+            headers: request.headers,
+          })
+        );
+      } catch (err) {
+        return doErrorResponse(err);
+      }
     }
 
     return jsonWithHeaders({ error: "Not found" }, 404);

@@ -1372,7 +1372,7 @@ button:disabled {
 .action-cue-pill {
   position: fixed;
   left: 50%;
-  bottom: 184px;
+  bottom: 208px;
   transform: translateX(-50%);
   z-index: 44;
   pointer-events: none;
@@ -1397,7 +1397,7 @@ button:disabled {
 }
 
 .game-screen.is-phone .action-cue-pill {
-  bottom: 158px;
+  bottom: 174px;
 }
 
 .game-screen.is-tiny-phone .action-cue-pill {

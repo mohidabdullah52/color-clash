@@ -9,8 +9,9 @@ import type {
 
 const NAME_KEY = "color_clash_name";
 const TOKEN_PREFIX = "color_clash_token_";
-const HEARTBEAT_INTERVAL_MS = 10_000;
-const HEARTBEAT_TIMEOUT_MS = 5_000;
+const HEARTBEAT_INTERVAL_MS = 45_000;
+const HEARTBEAT_TIMEOUT_MS = 8_000;
+const MAX_RECONNECT_ATTEMPTS = 12;
 
 export function getSavedName(): string {
   try {
@@ -232,7 +233,11 @@ export function useRoomConnection(
           return;
         }
         if (!closedByUserRef.current) {
-          const delay = Math.min(3500, 300 * Math.pow(1.6, attemptRef.current++));
+          if (attemptRef.current >= MAX_RECONNECT_ATTEMPTS) {
+            setError("Connection lost — refresh to reconnect.");
+            return;
+          }
+          const delay = Math.min(30_000, 500 * Math.pow(1.8, attemptRef.current++));
           reconnectTimerRef.current = window.setTimeout(connect, delay);
         }
       };
@@ -260,7 +265,6 @@ export function useRoomConnection(
 
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
-    window.addEventListener("focus", ensureAlive);
 
     connect();
 
@@ -268,7 +272,6 @@ export function useRoomConnection(
       closedByUserRef.current = true;
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
-      window.removeEventListener("focus", ensureAlive);
       clearReconnectTimer();
       clearHeartbeat();
       if (wsRef.current) {
