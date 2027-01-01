@@ -58,6 +58,7 @@ export interface ClientGameView {
   myHand: Card[];
   playableCardIds: string[];
   lastEvents: GameEvent[];
+  eventSeq: number;
 }
 
 export interface RoomStateView {

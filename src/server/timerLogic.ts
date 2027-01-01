@@ -40,6 +40,7 @@ export interface TimerRoom {
   botActionAt: number | null;
   autoEndAt: number | null;
   cleanupAt: number;
+  eventSeq?: number;
 }
 
 export function randomBotDelayMs(rng: () => number = Math.random): number {
@@ -280,6 +281,7 @@ export function advanceRoomTimers(
 
   const applyGameUpdate = (nextGame: GameState, prevTurn: number) => {
     room.game = nextGame;
+    room.eventSeq = (room.eventSeq ?? 0) + 1;
     result.dirty = true;
     result.broadcast = true;
     if (nextGame.phase === "finished") {

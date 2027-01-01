@@ -86,6 +86,7 @@ interface StoredRoom {
   autoEndAt: number | null;
   cleanupAt: number;
   botCounter: number;
+  eventSeq?: number;
 }
 
 interface SocketAttachment {
@@ -305,6 +306,7 @@ export class GameRoom extends DurableObject<Env> {
     const game = createGame(playerIds, room.settings.handSize);
 
     room.game = game;
+    room.eventSeq = (room.eventSeq ?? 0) + 1;
     room.status = "playing";
     room.turnDeadline = Date.now() + TURN_TIMEOUT_MS;
     room.autoEndAt = null;
@@ -327,6 +329,7 @@ export class GameRoom extends DurableObject<Env> {
 
   private afterGameMutation(room: StoredRoom, prevTurnNumber: number) {
     if (!room.game) return;
+    room.eventSeq = (room.eventSeq ?? 0) + 1;
     if (room.game.phase === "finished" && room.status !== "finished") {
       room.status = "finished";
       room.turnDeadline = null;
@@ -409,6 +412,7 @@ export class GameRoom extends DurableObject<Env> {
         myHand,
         playableCardIds,
         lastEvents: game.lastEvents,
+        eventSeq: room.eventSeq ?? 0,
       };
     }
 

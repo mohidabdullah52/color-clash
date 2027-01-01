@@ -84,6 +84,7 @@ export function useRoomConnection(
   const [state, setState] = useState<RoomStateView | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorSeq, setErrorSeq] = useState(0);
   const [reactions, setReactions] = useState<ReactionMessage[]>([]);
   const [serverOffset, setServerOffset] = useState(0);
 
@@ -212,6 +213,7 @@ export function useRoomConnection(
           lastTurnRef.current = nextTurn;
         } else if (msg.type === "error") {
           setError(msg.message);
+          setErrorSeq((n) => n + 1);
           window.setTimeout(() => {
             setError((prev) => (prev === msg.message ? null : prev));
           }, 3200);
@@ -288,5 +290,5 @@ export function useRoomConnection(
     };
   }, [roomCode, playerName]);
 
-  return { state, connected, error, reactions, send, serverOffset };
+  return { state, connected, error, errorSeq, reactions, send, serverOffset };
 }

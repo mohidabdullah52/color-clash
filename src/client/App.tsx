@@ -50,7 +50,7 @@ export function App() {
     initialParam.invalid ? "That invite link looks invalid. Check the room code or create a new room." : null
   );
 
-  const { state, connected, error, reactions, send, serverOffset } =
+  const { state, connected, error, errorSeq, reactions, send, serverOffset } =
     useRoomConnection(activeRoom, activeRoom ? savedName || "Player" : null);
 
   // Sync browser back/forward button
@@ -181,6 +181,7 @@ export function App() {
         <GameView
           room={state}
           connected={connected}
+          errorSeq={errorSeq}
           reactions={reactions}
           serverOffset={serverOffset}
           send={send}
