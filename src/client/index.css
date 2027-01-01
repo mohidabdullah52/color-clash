@@ -1231,7 +1231,19 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 24px;
+  gap: 40px;
+}
+
+.game-screen.is-desktop .piles-stage {
+  gap: 64px;
+}
+
+.game-screen.is-short-laptop .piles-stage {
+  gap: 48px;
+}
+
+.game-screen.is-tiny-phone .piles-stage {
+  gap: 32px;
 }
 
 .direction-arrows {
@@ -1240,7 +1252,7 @@ button:disabled {
   top: 50%;
   transform: translate(-50%, -50%);
   pointer-events: none;
-  z-index: 0;
+  z-index: -2;
 }
 
 .direction-arrows.ccw {
@@ -1251,14 +1263,18 @@ button:disabled {
   animation: spinReverse 360ms cubic-bezier(0.25, 0.9, 0.3, 1.15);
 }
 
-/* Draw pile */
+/* Draw pile (nudged slightly to the left of the active discard pile) */
 .center-draw-btn {
   position: relative;
-  z-index: 2;
+  z-index: 4;
   padding: 0;
   border: none;
   background: transparent;
   transition: transform 110ms ease;
+}
+
+.game-screen.is-desktop .center-draw-btn {
+  margin-right: 14px;
 }
 .center-draw-btn:hover:not(:disabled) {
   transform: translateY(-3px) scale(1.03);
@@ -1323,6 +1339,71 @@ button:disabled {
 
 .discard-fly {
   animation: flyToDiscard 260ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
+}
+
+.discard-land {
+  animation: cardLand 340ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
+}
+
+/* Smooth arrival fade for newly drawn cards — NEVER overrides fan transform! */
+.hand-card-slot.card-arriving {
+  animation: cardArrive 360ms ease-out both;
+}
+
+/* Flying cards overlay (non-blocking, GPU-composited) */
+.flight-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 48;
+  overflow: hidden;
+}
+
+.flying-card {
+  position: fixed;
+  left: 0;
+  top: 0;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.45));
+  animation: cardFlight cubic-bezier(0.22, 0.85, 0.25, 1) both;
+}
+
+/* Action cue pill explaining draws, penalties, catches & reshuffles */
+.action-cue-pill {
+  position: fixed;
+  left: 50%;
+  bottom: 184px;
+  transform: translateX(-50%);
+  z-index: 44;
+  pointer-events: none;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fff;
+  background: rgba(16, 26, 78, 0.92);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+  animation: cueFade 2.2s ease-out both;
+}
+
+.action-cue-pill.tone-warn {
+  background: rgba(220, 32, 54, 0.95);
+}
+
+.action-cue-pill.tone-info {
+  background: rgba(22, 119, 232, 0.95);
+}
+
+.game-screen.is-phone .action-cue-pill {
+  bottom: 158px;
+}
+
+.game-screen.is-tiny-phone .action-cue-pill {
+  bottom: 132px;
+  font-size: 11px;
+  padding: 4px 11px;
 }
 
 /* Popping +N stack badge (refs/04-draw-stack.png) */
@@ -1918,6 +1999,40 @@ button:disabled {
 /* ============================================================
    ANIMATIONS (< 400ms for gameplay, non-blocking)
    ============================================================ */
+@keyframes cardLand {
+  0% { opacity: 0; transform: scale(0.96); }
+  58% { opacity: 0; transform: scale(0.98); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes cardArrive {
+  0% { opacity: 0.15; filter: brightness(1.35); }
+  60% { opacity: 0.9; filter: brightness(1.12); }
+  100% { opacity: 1; filter: brightness(1); }
+}
+
+@keyframes cardFlight {
+  0% {
+    opacity: 0.96;
+    transform: translate3d(var(--from-x), var(--from-y), 0) translate(-50%, -50%) rotate(var(--from-rot)) scale(0.86);
+  }
+  85% {
+    opacity: 1;
+    transform: translate3d(var(--to-x), var(--to-y), 0) translate(-50%, -50%) rotate(0deg) scale(1.03);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--to-x), var(--to-y), 0) translate(-50%, -50%) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes cueFade {
+  0% { opacity: 0; transform: translate(-50%, 8px) scale(0.92); }
+  10% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  80% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -6px) scale(0.98); }
+}
+
 @keyframes dealCard {
   from { opacity: 0; transform: translateY(-60px) scale(0.75); }
   to { opacity: 1; }

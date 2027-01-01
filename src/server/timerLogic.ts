@@ -17,7 +17,7 @@ import {
 export const TURN_TIMEOUT_MS = 30_000;
 export const DISCONNECT_TAKEOVER_MS = 15_000;
 export const HOST_GRACE_MS = 15_000;
-export const AUTO_END_DELAY_MS = 950;
+export const AUTO_END_DELAY_MS = 1600;
 export const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours of inactivity
 
 export interface TimerMember {
@@ -43,7 +43,7 @@ export interface TimerRoom {
 }
 
 export function randomBotDelayMs(rng: () => number = Math.random): number {
-  return 800 + Math.floor(rng() * 700); // 0.8s to 1.5s
+  return 1800 + Math.floor(rng() * 900); // 1.8s to 2.7s
 }
 
 /**

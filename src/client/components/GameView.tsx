@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Card as CardModel, CardColor } from "../../shared/engine";
 import {
   ALLOWED_EMOJIS,
@@ -144,6 +144,34 @@ function getDesktopSeatPositions(count: number, shortLaptop: boolean): Array<{ l
   }
 }
 
+interface FlyingCardItem {
+  id: number;
+  kind: "play" | "draw";
+  card?: CardModel;
+  width: number;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  fromRot: number;
+  delayMs: number;
+  durationMs: number;
+}
+
+function getCenter(el: Element | null | undefined): { x: number; y: number } | null {
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return null;
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 function OpponentSeat({
   seat,
   isActive,
@@ -151,6 +179,7 @@ function OpponentSeat({
   canCatch,
   onCatch,
   compact,
+  avatarRef,
 }: {
   seat: RoomSeatView;
   isActive: boolean;
@@ -158,6 +187,7 @@ function OpponentSeat({
   canCatch: boolean;
   onCatch: () => void;
   compact: boolean;
+  avatarRef?: (el: HTMLDivElement | null) => void;
 }) {
   const miniCount = Math.min(4, Math.max(0, seat.cardCount));
   const ringR = 27;
@@ -190,7 +220,11 @@ function OpponentSeat({
           </svg>
         )}
 
-        <div className="opp-avatar" aria-label={`${displayName}, ${seat.cardCount} cards`}>
+        <div
+          ref={avatarRef}
+          className="opp-avatar"
+          aria-label={`${displayName}, ${seat.cardCount} cards`}
+        >
           <span>{seat.name.charAt(0).toUpperCase()}</span>
         </div>
 
@@ -266,6 +300,8 @@ export function GameView({
   const [showSkipStamp, setShowSkipStamp] = useState(false);
   const [stackPopKey, setStackPopKey] = useState(0);
   const [newCardIds, setNewCardIds] = useState<Set<string>>(() => new Set());
+  const [flyingCards, setFlyingCards] = useState<FlyingCardItem[]>([]);
+  const [actionCue, setActionCue] = useState<{ key: number; text: string; tone: "draw" | "warn" | "info" } | null>(null);
 
   const prevTurnRef = useRef<string | null>(null);
   const prevTopIdRef = useRef<string | null>(null);
@@ -273,12 +309,46 @@ export function GameView({
   const prevDirRef = useRef<1 | -1 | null>(null);
   const prevDrawCountRef = useRef<number>(0);
   const prevHandIdsRef = useRef<Set<string> | null>(null);
+  const prevEventSigRef = useRef<string>("");
   const prevRxCountRef = useRef(0);
   const emojiWrapRef = useRef<HTMLDivElement | null>(null);
+  const drawPileRef = useRef<HTMLButtonElement | null>(null);
+  const discardRef = useRef<HTMLDivElement | null>(null);
+  const handAreaRef = useRef<HTMLElement | null>(null);
+  const seatAvatarRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const lastClickOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const flightSeqRef = useRef(0);
+  const cueSeqRef = useRef(0);
+  const drawClearTimerRef = useRef<number | null>(null);
+  const cueClearTimerRef = useRef<number | null>(null);
+
+  const spawnFlights = useCallback((items: Omit<FlyingCardItem, "id">[]) => {
+    if (items.length === 0 || prefersReducedMotion()) return;
+    const stamped = items.map((item) => ({ ...item, id: ++flightSeqRef.current }));
+    setFlyingCards((prev) => [...prev.slice(-12), ...stamped]);
+    for (const f of stamped) {
+      window.setTimeout(() => {
+        setFlyingCards((prev) => prev.filter((x) => x.id !== f.id));
+      }, f.delayMs + f.durationMs + 80);
+    }
+  }, []);
+
+  const showCue = useCallback((text: string, tone: "draw" | "warn" | "info") => {
+    if (cueClearTimerRef.current) window.clearTimeout(cueClearTimerRef.current);
+    setActionCue({ key: ++cueSeqRef.current, text, tone });
+    cueClearTimerRef.current = window.setTimeout(() => {
+      setActionCue(null);
+      cueClearTimerRef.current = null;
+    }, 2200);
+  }, []);
 
   useEffect(() => {
-    const id = window.setTimeout(() => setDealAnim(false), 380);
-    return () => window.clearTimeout(id);
+    const id = window.setTimeout(() => setDealAnim(false), 450);
+    return () => {
+      window.clearTimeout(id);
+      if (drawClearTimerRef.current) window.clearTimeout(drawClearTimerRef.current);
+      if (cueClearTimerRef.current) window.clearTimeout(cueClearTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -305,16 +375,49 @@ export function GameView({
     };
   }, [showEmoji]);
 
-  // Sound + animation cues (animate ONLY newly drawn cards — no whole-hand flicker!)
+  // Sound + flying card animations + clear draw/catch cues
   useEffect(() => {
     if (!game) return;
+
+    const getName = (id?: string) => {
+      if (!id) return "Someone";
+      if (id === room.you.id) return "You";
+      const s = room.seats.find((x) => x.id === id);
+      return s ? formatSeatName(s) : "Someone";
+    };
+
+    const pileRect = discardRef.current?.getBoundingClientRect();
+    const discardW = pileRect && pileRect.width > 0 ? Math.round(pileRect.width) : 82;
+    const discardCenter = getCenter(discardRef.current);
+    const drawCenter = getCenter(drawPileRef.current);
+    const handCenter = getCenter(handAreaRef.current);
+
+    const originForPlayer = (playerId?: string): { x: number; y: number } | null => {
+      if (!playerId) return null;
+      if (playerId === room.you.id) {
+        const clicked = lastClickOriginRef.current;
+        if (clicked) {
+          lastClickOriginRef.current = null;
+          return clicked;
+        }
+        return handCenter;
+      }
+      return getCenter(seatAvatarRefs.current.get(playerId));
+    };
+
+    // Detect event batch changes cleanly so duplicate state broadcasts don't replay flights
+    const eventSig = `${game.turnNumber}|${game.topCard.id}|${game.lastEvents
+      .map((e) => `${e.type}:${e.playerId ?? ""}:${e.targetId ?? ""}:${e.count ?? ""}`)
+      .join(",")}`;
+    const isNewBatch = prevEventSigRef.current !== "" && prevEventSigRef.current !== eventSig;
+    prevEventSigRef.current = eventSig;
 
     if (prevTopIdRef.current && prevTopIdRef.current !== game.topCard.id) {
       if (game.topCard.kind === "skip") {
         sfx.skip();
         setSkipStampKey((k) => k + 1);
         setShowSkipStamp(true);
-        window.setTimeout(() => setShowSkipStamp(false), 390);
+        window.setTimeout(() => setShowSkipStamp(false), 450);
       } else if (game.topCard.kind === "reverse") {
         sfx.reverse();
       } else if (game.topCard.kind === "draw2" || game.topCard.kind === "wild4") {
@@ -322,8 +425,119 @@ export function GameView({
       } else {
         sfx.playCard();
       }
+
+      // Fly played card from player's hand / opponent's avatar -> discard pile!
+      const playedEvt = game.lastEvents.find((e) => e.type === "card_played");
+      const fromPt = originForPlayer(playedEvt?.playerId);
+      if (fromPt && discardCenter) {
+        spawnFlights([
+          {
+            kind: "play",
+            card: game.topCard,
+            width: discardW,
+            fromX: fromPt.x,
+            fromY: fromPt.y,
+            toX: discardCenter.x,
+            toY: discardCenter.y,
+            fromRot: playedEvt?.playerId === room.you.id ? -6 : 12,
+            delayMs: 0,
+            durationMs: 360,
+          },
+        ]);
+      }
     }
     prevTopIdRef.current = game.topCard.id;
+
+    if (isNewBatch) {
+      const flyers: Omit<FlyingCardItem, "id">[] = [];
+      let cue: { text: string; tone: "draw" | "warn" | "info" } | null = null;
+
+      for (const evt of game.lastEvents) {
+        if (evt.type === "card_drawn" && evt.playerId && drawCenter) {
+          const targetPt = evt.playerId === room.you.id
+            ? handCenter
+            : getCenter(seatAvatarRefs.current.get(evt.playerId));
+          if (targetPt) {
+            flyers.push({
+              kind: "draw",
+              width: Math.round(discardW * 0.84),
+              fromX: drawCenter.x,
+              fromY: drawCenter.y,
+              toX: targetPt.x,
+              toY: targetPt.y,
+              fromRot: -8,
+              delayMs: 0,
+              durationMs: 340,
+            });
+          }
+          cue = {
+            text: evt.playerId === room.you.id
+              ? "You drew 1 card"
+              : `${getName(evt.playerId)} drew 1 card`,
+            tone: "draw",
+          };
+        } else if (evt.type === "penalty_taken" && evt.playerId && drawCenter) {
+          const total = (evt.count ?? 0) + 1;
+          const visible = Math.min(total, 5);
+          const targetPt = evt.playerId === room.you.id
+            ? handCenter
+            : getCenter(seatAvatarRefs.current.get(evt.playerId));
+          if (targetPt) {
+            for (let i = 0; i < visible; i++) {
+              flyers.push({
+                kind: "draw",
+                width: Math.round(discardW * 0.8),
+                fromX: drawCenter.x,
+                fromY: drawCenter.y,
+                toX: targetPt.x + (i - (visible - 1) / 2) * 14,
+                toY: targetPt.y,
+                fromRot: -12 + i * 6,
+                delayMs: i * 65,
+                durationMs: 340,
+              });
+            }
+          }
+          cue = {
+            text: evt.playerId === room.you.id
+              ? `You drew +${evt.count ?? 0} + bonus!`
+              : `${getName(evt.playerId)} drew +${evt.count ?? 0} + bonus`,
+            tone: "warn",
+          };
+        } else if (evt.type === "uno_caught" && evt.targetId && drawCenter) {
+          const targetPt = evt.targetId === room.you.id
+            ? handCenter
+            : getCenter(seatAvatarRefs.current.get(evt.targetId));
+          if (targetPt) {
+            for (let i = 0; i < 2; i++) {
+              flyers.push({
+                kind: "draw",
+                width: Math.round(discardW * 0.82),
+                fromX: drawCenter.x,
+                fromY: drawCenter.y,
+                toX: targetPt.x + (i === 0 ? -12 : 12),
+                toY: targetPt.y,
+                fromRot: i === 0 ? -10 : 10,
+                delayMs: i * 80,
+                durationMs: 340,
+              });
+            }
+          }
+          cue = {
+            text: evt.targetId === room.you.id
+              ? `Caught by ${getName(evt.playerId)}! +2`
+              : `${getName(evt.playerId)} caught ${getName(evt.targetId)}! +2`,
+            tone: "warn",
+          };
+        } else if (evt.type === "deck_reshuffled") {
+          cue = { text: "Deck reshuffled!", tone: "info" };
+        } else if (evt.type === "fresh_deck_added") {
+          cue = { text: "Fresh deck added!", tone: "info" };
+        }
+      }
+
+      if (flyers.length > 0) spawnFlights(flyers);
+      if (cue) showCue(cue.text, cue.tone);
+    }
 
     if (prevDirRef.current !== null && prevDirRef.current !== game.direction) {
       setSpinKey((k) => k + 1);
@@ -335,6 +549,7 @@ export function GameView({
     }
     prevDrawCountRef.current = game.pendingDraw;
 
+    // Track ONLY newly added hand cards with a dedicated timer ref so unrelated WS frames never cancel it!
     const currentIds = new Set(game.myHand.map((c) => c.id));
     if (prevHandIdsRef.current) {
       const added = new Set<string>();
@@ -343,13 +558,15 @@ export function GameView({
       }
       if (added.size > 0) {
         setNewCardIds(added);
-        const clearId = window.setTimeout(() => setNewCardIds(new Set()), 360);
-        prevHandIdsRef.current = currentIds;
-        return () => window.clearTimeout(clearId);
+        if (drawClearTimerRef.current) window.clearTimeout(drawClearTimerRef.current);
+        drawClearTimerRef.current = window.setTimeout(() => {
+          setNewCardIds(new Set());
+          drawClearTimerRef.current = null;
+        }, 420);
       }
     }
     prevHandIdsRef.current = currentIds;
-  }, [game?.topCard.id, game?.direction, game?.pendingDraw, game?.myHand]);
+  }, [game?.topCard.id, game?.direction, game?.pendingDraw, game?.myHand, game?.turnNumber, game?.lastEvents, room.you.id, room.seats, spawnFlights, showCue]);
 
   useEffect(() => {
     if (!game) return;
@@ -426,15 +643,15 @@ export function GameView({
         : 82;
   const arrowWidth = isDesktop
     ? isShortLaptop
-      ? 280
-      : 320
+      ? 210
+      : 236
     : isTinyPhone
-      ? 182
+      ? 142
       : isShortPhone
         ? hasTwoPhoneRows
-          ? 188
-          : 236
-        : 278;
+          ? 150
+          : 178
+        : 204;
 
   const handCount = game.myHand.length;
   const useScrollHand = handCount > 10;
@@ -495,8 +712,9 @@ export function GameView({
     !game.awaitingColorChoice &&
     (game.hasDrawnThisTurn || Boolean(game.bonusCardId));
 
-  const handleCardClick = (card: CardModel) => {
+  const handleCardClick = (card: CardModel, el: HTMLElement | null) => {
     if (!isMyTurn || !playableSet.has(card.id)) return;
+    lastClickOriginRef.current = getCenter(el);
     if (card.color === "wild") {
       setPendingWildCard(card);
       return;
@@ -663,6 +881,10 @@ export function GameView({
                       send({ type: "catch_uno" });
                     }}
                     compact={isShortLaptop}
+                    avatarRef={(el) => {
+                      if (el) seatAvatarRefs.current.set(seat.id, el);
+                      else seatAvatarRefs.current.delete(seat.id);
+                    }}
                   />
                 </div>
               );
@@ -695,6 +917,10 @@ export function GameView({
                         send({ type: "catch_uno" });
                       }}
                       compact={phoneOppCompact}
+                      avatarRef={(el) => {
+                        if (el) seatAvatarRefs.current.set(seat.id, el);
+                        else seatAvatarRefs.current.delete(seat.id);
+                      }}
                     />
                   );
                 })}
@@ -703,16 +929,11 @@ export function GameView({
           </div>
         )}
 
-        {/* Center piles + direction arrows + color pill + turn/stack banner */}
+        {/* Center piles + draw deck offset to the side + direction arrows around discard */}
         <div className="center-cluster">
           <div className="piles-stage">
-            <DirectionArrows
-              direction={game.direction}
-              spinKey={spinKey}
-              width={arrowWidth}
-            />
-
             <button
+              ref={drawPileRef}
               type="button"
               className={`center-draw-btn ${canVoluntaryDraw ? "can-draw" : ""}`}
               disabled={!canVoluntaryDraw && !canTakePenalty}
@@ -737,10 +958,15 @@ export function GameView({
               <span className="deck-count-tag">{game.drawPileCount}</span>
             </button>
 
-            <div className="center-discard-wrap">
+            <div ref={discardRef} className="center-discard-wrap">
+              <DirectionArrows
+                direction={game.direction}
+                spinKey={spinKey}
+                width={arrowWidth}
+              />
               <div className="discard-under under-2" aria-hidden="true" />
               <div className="discard-under under-1" aria-hidden="true" />
-              <div key={game.topCard.id} className="discard-fly">
+              <div key={game.topCard.id} className="discard-land">
                 <Card card={game.topCard} width={pileCardW} />
               </div>
 
@@ -870,7 +1096,7 @@ export function GameView({
       </main>
 
       {/* Bottom Hand Dock */}
-      <footer className={`hand-area ${useScrollHand ? "is-scroll" : "is-fan"}`}>
+      <footer ref={handAreaRef} className={`hand-area ${useScrollHand ? "is-scroll" : "is-fan"}`}>
         {isDesktop && !room.you.isSpectator && !mySeat?.finished && (
           <div className="desktop-side-action left">
             {canTakePenalty ? (
@@ -931,14 +1157,14 @@ export function GameView({
                     "scroll-slot",
                     isPlayable ? "is-playable" : isMyTurn ? "is-dim" : "",
                     isBonus ? "is-bonus" : "",
-                    dealAnim ? "deal-in" : isNew ? "draw-in" : "",
+                    dealAnim ? "deal-in" : isNew ? "card-arriving" : "",
                   ].join(" ")}
                   style={{
                     zIndex: isPlayable ? 30 + idx : idx + 1,
                     animationDelay: dealAnim ? `${Math.min(idx * 25, 220)}ms` : undefined,
                   }}
                   disabled={!isPlayable}
-                  onClick={() => handleCardClick(card)}
+                  onClick={(e) => handleCardClick(card, e.currentTarget)}
                 >
                   {isBonus && <span className="bonus-badge">BONUS</span>}
                   <Card card={card} width={handCardW} />
@@ -973,7 +1199,7 @@ export function GameView({
                     "fan-slot",
                     isPlayable ? "is-playable" : isMyTurn ? "is-dim" : "",
                     isBonus ? "is-bonus" : "",
-                    dealAnim ? "deal-in" : isNew ? "draw-in" : "",
+                    dealAnim ? "deal-in" : isNew ? "card-arriving" : "",
                   ].join(" ")}
                   style={{
                     marginLeft: idx === 0 ? 0 : `${fanOverlap}px`,
@@ -982,7 +1208,7 @@ export function GameView({
                     animationDelay: dealAnim ? `${idx * 24}ms` : undefined,
                   }}
                   disabled={!isPlayable}
-                  onClick={() => handleCardClick(card)}
+                  onClick={(e) => handleCardClick(card, e.currentTarget)}
                 >
                   {isBonus && <span className="bonus-badge">BONUS</span>}
                   <Card card={card} width={handCardW} />
@@ -1011,6 +1237,45 @@ export function GameView({
         )}
       </footer>
 
+      {/* Action cue pill (explains draws, penalties, catches & reshuffles) */}
+      {actionCue && (
+        <div
+          key={actionCue.key}
+          className={`action-cue-pill tone-${actionCue.tone}`}
+          role="status"
+          aria-live="polite"
+        >
+          {actionCue.text}
+        </div>
+      )}
+
+      {/* Flying cards layer (hand/seat -> discard, draw pile -> hand/seat) */}
+      {flyingCards.length > 0 && (
+        <div className="flight-layer" aria-hidden="true">
+          {flyingCards.map((f) => (
+            <div
+              key={f.id}
+              className="flying-card"
+              style={{
+                ["--from-x" as string]: `${f.fromX}px`,
+                ["--from-y" as string]: `${f.fromY}px`,
+                ["--to-x" as string]: `${f.toX}px`,
+                ["--to-y" as string]: `${f.toY}px`,
+                ["--from-rot" as string]: `${f.fromRot}deg`,
+                animationDelay: `${f.delayMs}ms`,
+                animationDuration: `${f.durationMs}ms`,
+              }}
+            >
+              {f.kind === "play" && f.card ? (
+                <Card card={f.card} width={f.width} />
+              ) : (
+                <CardBack width={f.width} />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Floating emoji reactions */}
       <div className="reactions-layer" aria-hidden="true">
         {reactions.map((rx, idx) => (
@@ -1030,7 +1295,14 @@ export function GameView({
         <ColorPicker
           title="PICK A COLOR"
           onPick={handleColorPick}
-          onCancel={pendingWildCard ? () => setPendingWildCard(null) : undefined}
+          onCancel={
+            pendingWildCard
+              ? () => {
+                  lastClickOriginRef.current = null;
+                  setPendingWildCard(null);
+                }
+              : undefined
+          }
         />
       )}
 
