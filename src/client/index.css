@@ -833,20 +833,30 @@ button:disabled {
 
 .toast {
   position: fixed;
-  top: 60px;
+  top: 46px;
   left: 50%;
   transform: translateX(-50%);
   background: #ef2e41;
   border: 2px solid #fff;
   color: #fff;
-  padding: 7px 16px;
+  padding: 5px 14px;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 800;
   z-index: 60;
   box-shadow: 0 10px 22px rgba(0, 0, 0, 0.4);
-  max-width: calc(100vw - 24px);
+  max-width: min(260px, calc(100vw - 24px));
   text-align: center;
+  pointer-events: none;
+}
+
+@media (min-width: 720px) {
+  .toast {
+    top: max(12px, env(safe-area-inset-top));
+    padding: 7px 16px;
+    font-size: 13px;
+    max-width: calc(100vw - 240px);
+  }
 }
 
 .table-stage {

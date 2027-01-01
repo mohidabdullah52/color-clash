@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BotDifficulty, HandSize } from "../../shared/engine";
+import { useFocusTrap } from "../useFocusTrap";
 import { Card } from "./Card";
 
 interface HomeViewProps {
@@ -41,6 +42,8 @@ export function HomeView({
   const [handSize, setHandSize] = useState<HandSize>(7);
   const [joinCode, setJoinCode] = useState(pendingRoomCode ?? "");
   const [localError, setLocalError] = useState<string | null>(null);
+  const botsModalRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(botsModalRef, showBots);
 
   useEffect(() => {
     if (!showBots) return;
@@ -226,7 +229,11 @@ export function HomeView({
           aria-label="Play with bots"
           onClick={() => setShowBots(false)}
         >
-          <div className="glass-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={botsModalRef}
+            className="glass-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h2 className="modal-heading">PLAY WITH BOTS</h2>
 
             <div className="setting-block">

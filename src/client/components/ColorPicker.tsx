@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { CardColor } from "../../shared/engine";
+import { useFocusTrap } from "../useFocusTrap";
 import { ColorShape } from "./Card";
 
 interface ColorPickerProps {
@@ -20,6 +21,9 @@ export function ColorPicker({
   onPick,
   onCancel,
 }: ColorPickerProps) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(wrapRef, true);
+
   useEffect(() => {
     if (!onCancel) return;
     const onKey = (e: KeyboardEvent) => {
@@ -37,7 +41,11 @@ export function ColorPicker({
       aria-label={title}
       onClick={onCancel}
     >
-      <div className="color-picker-wrap" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={wrapRef}
+        className="color-picker-wrap"
+        onClick={(e) => e.stopPropagation()}
+      >
         <h2 className="color-picker-title">{title}</h2>
         <div className="color-grid">
           {GRID_ORDER.map(({ color, label }, idx) => (
