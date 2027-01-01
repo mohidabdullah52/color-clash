@@ -107,7 +107,7 @@ export function cancelAllAnims(handles: AnimHandles) {
 }
 
 /** Shake an element horizontally (used for unplayable card tap & +4 table shake). */
-export function shakeElement(el: HTMLElement | null, strength = 7, duration = 240, active?: Set<Animation>) {
+export function shakeElement(el: HTMLElement | null, strength = 7, duration = 300, active?: Set<Animation>) {
   if (!el || isReducedMotion()) return;
   const kfs: Keyframe[] = [
     { transform: "translate3d(0, 0, 0)" },
@@ -126,7 +126,7 @@ export function shakeElement(el: HTMLElement | null, strength = 7, duration = 24
 }
 
 /** Pop an element's scale cleanly (used for opponent count badge ticking up & +N stack total). */
-export function popBadge(el: HTMLElement | null, peak = 1.38, duration = 280, active?: Set<Animation>) {
+export function popBadge(el: HTMLElement | null, peak = 1.38, duration = 340, active?: Set<Animation>) {
   if (!el) return;
   const kfs: Keyframe[] = isReducedMotion()
     ? [{ opacity: 0.6 }, { opacity: 1 }]
@@ -155,7 +155,7 @@ export function spinArrows(el: Element | null, direction: 1 | -1, active?: Set<A
         { transform: `translate(-50%, -50%) ${flip} rotate(180deg) scale(1.12)` },
         { transform: `translate(-50%, -50%) ${flip} rotate(360deg) scale(1)` },
       ];
-  const a = el.animate(kfs, { duration: 360, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+  const a = el.animate(kfs, { duration: 560, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
   if (active) {
     active.add(a);
     a.onfinish = () => active.delete(a);
@@ -163,7 +163,7 @@ export function spinArrows(el: Element | null, direction: 1 | -1, active?: Set<A
   }
 }
 
-/** 1. Deal animation: cards fly round-robin from deck -> seats, hand flips face up, opening card flips onto discard (<2.5s). */
+/** 1. Deal animation: cards fly one-by-one round-robin into exact hand slots (flipping as each lands) and opponent badges tick up 0 → 1 → 2..., then opening card flips onto discard. */
 export async function animateDeal(
   handles: AnimHandles,
   opts: {
@@ -173,110 +173,198 @@ export async function animateDeal(
     handSize: number;
     myId: string;
     targetForPlayer: (id: string) => Point | null;
+    badgeForPlayer?: (id: string) => HTMLElement | null;
+    getLiveSeatCount?: (id: string) => number | null;
     cardWidth: number;
     discardEl: HTMLElement | null;
+    discardUnderEls?: HTMLElement[];
     handSlotEls: HTMLElement[];
     openingCardEl: HTMLElement | null;
   }
 ): Promise<void> {
+  const underEls = opts.discardUnderEls ?? [];
+
   if (isReducedMotion()) {
-    const fadeEls = [...opts.handSlotEls, opts.openingCardEl].filter(Boolean) as HTMLElement[];
+    const fadeEls = [...opts.handSlotEls, ...underEls, opts.openingCardEl].filter(Boolean) as HTMLElement[];
     await Promise.all(
-      fadeEls.map((el) => runAnim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, fill: "both" }, handles.active))
+      fadeEls.map((el) => runAnim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 280, fill: "both" }, handles.active))
     );
     return;
   }
 
-  // Temporarily hide my hand cards and opening card until flip phase
+  // Hide my hand cards, opening card, and decorative under-layers until each lands
   for (const s of opts.handSlotEls) s.style.opacity = "0";
+  for (const u of underEls) u.style.opacity = "0";
   if (opts.openingCardEl) opts.openingCardEl.style.opacity = "0";
 
-  // Build round-robin deal queue (cap visual flyers to keep 7p*8c fast & smooth under 2.4s)
-  const targets: Point[] = [];
-  const maxVisualRounds = opts.seatOrder.length >= 6 ? 4 : opts.handSize;
-  for (let r = 0; r < maxVisualRounds; r++) {
+  // Track opponent badge elements and start them at 0 so they tick up card by card
+  const oppBadgeEls = new Map<string, HTMLElement>();
+  const oppCounts = new Map<string, number>();
+  for (const id of opts.seatOrder) {
+    if (id === opts.myId) continue;
+    const badge = opts.badgeForPlayer?.(id) ?? null;
+    if (badge) {
+      oppBadgeEls.set(id, badge);
+      oppCounts.set(id, 0);
+      badge.textContent = "0";
+    }
+  }
+
+  interface DealStep {
+    id: string;
+    isMe: boolean;
+    pt: Point;
+    mySlotIdx: number;
+  }
+
+  const steps: DealStep[] = [];
+  let mySlotCursor = 0;
+  for (let r = 0; r < opts.handSize; r++) {
     for (const id of opts.seatOrder) {
-      const pt = opts.targetForPlayer(id);
-      if (pt) targets.push(pt);
+      const isMe = id === opts.myId;
+      let pt: Point | null = null;
+      let mySlotIdx = -1;
+      if (isMe && mySlotCursor < opts.handSlotEls.length) {
+        mySlotIdx = mySlotCursor++;
+        pt = getRectCenter(opts.handSlotEls[mySlotIdx]) ?? opts.targetForPlayer(id);
+      } else {
+        pt = opts.targetForPlayer(id);
+      }
+      if (pt) {
+        steps.push({ id, isMe, pt, mySlotIdx });
+      }
     }
   }
 
-  const totalFlyWindow = Math.min(1300, Math.max(520, targets.length * 42));
-  const stepMs = targets.length > 1 ? Math.min(68, Math.floor(totalFlyWindow / targets.length)) : 0;
-  const flyDuration = 230;
+  const flyDuration = 340;
+  const maxStaggerWindow = Math.min(2050, Math.max(900, steps.length * 76));
+  const stepMs =
+    steps.length > 1
+      ? Math.max(36, Math.min(92, Math.floor(maxStaggerWindow / (steps.length - 1))))
+      : 0;
+
+  const timers: number[] = [];
   const flyPromises: Promise<void>[] = [];
+  const flipPromises: Promise<void>[] = [];
 
-  for (let i = 0; i < targets.length; i++) {
-    const pt = targets[i];
-    const el = makeCardBackEl(Math.round(opts.cardWidth * 0.78));
-    el.style.opacity = "0";
-    handles.overlay.appendChild(el);
-    const delay = i * stepMs;
-    const rot = ((i % 5) - 2) * 8;
-    const p = runAnim(
-      el,
-      [
-        { opacity: 0, transform: pos(opts.deckPt.x, opts.deckPt.y, "scale(0.82)") },
-        { opacity: 1, transform: pos(opts.deckPt.x, opts.deckPt.y, "scale(0.9)"), offset: 0.12 },
-        { opacity: 1, transform: pos(pt.x, pt.y, `rotate(${rot}deg) scale(0.92)`), offset: 0.9 },
-        { opacity: 0, transform: pos(pt.x, pt.y, `rotate(${rot}deg) scale(0.85)`) },
-      ],
-      { duration: flyDuration, delay, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
-      handles.active
-    ).then(() => el.remove());
-    flyPromises.push(p);
-  }
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      const delay = i * stepMs;
+      const rot = ((i % 5) - 2) * 7;
+      const el = makeCardBackEl(Math.round(opts.cardWidth * (step.isMe ? 0.84 : 0.74)));
+      el.style.opacity = "0";
+      handles.overlay.appendChild(el);
 
-  // Wait until dealing flights are nearly finished, then flip my hand face up & opening card onto table
-  await waitMs(Math.max(200, Math.min(1250, targets.length * stepMs + 120)));
-
-  const flipPromises: Promise<void>[] = opts.handSlotEls.map((el, idx) => {
-    el.style.opacity = "1";
-    const base = el.style.transform || "";
-    return runAnim(
-      el,
-      [
-        { opacity: 0, transform: `${base} scaleX(0.05) scale(0.9)` },
-        { opacity: 1, transform: `${base} scaleX(1.06) scale(1.04)`, offset: 0.65 },
-        { opacity: 1, transform: `${base} scaleX(1) scale(1)` },
-      ],
-      { duration: 280, delay: Math.min(idx * 24, 180), easing: "cubic-bezier(0.2, 0.9, 0.3, 1.1)", fill: "none" },
-      handles.active
-    );
-  });
-
-  // Flip opening card from deck onto discard pile
-  const openFly = makeCardBackEl(opts.cardWidth);
-  handles.overlay.appendChild(openFly);
-  const openPromise = runAnim(
-    openFly,
-    [
-      { opacity: 1, transform: pos(opts.deckPt.x, opts.deckPt.y, "scaleX(1) scale(0.96)") },
-      { opacity: 1, transform: pos((opts.deckPt.x + opts.discardPt.x) / 2, opts.deckPt.y - 26, "scaleX(0.05) scale(1.08)"), offset: 0.5 },
-      { opacity: 0, transform: pos(opts.discardPt.x, opts.discardPt.y, "scaleX(1) scale(1)") },
-    ],
-    { duration: 300, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
-    handles.active
-  ).then(() => {
-    openFly.remove();
-    if (opts.openingCardEl) {
-      opts.openingCardEl.style.opacity = "1";
-      runAnim(
-        opts.openingCardEl,
+      const flyP = runAnim(
+        el,
         [
-          { opacity: 0.4, transform: "scaleX(0.08) scale(1.08)" },
-          { opacity: 1, transform: "scaleX(1.03) scale(1.03)", offset: 0.6 },
-          { opacity: 1, transform: "scaleX(1) scale(1)" },
+          { opacity: 0, transform: pos(opts.deckPt.x, opts.deckPt.y, "scale(0.84)") },
+          { opacity: 1, transform: pos(opts.deckPt.x, opts.deckPt.y, "scale(0.92)"), offset: 0.1 },
+          { opacity: 1, transform: pos(step.pt.x, step.pt.y, `rotate(${rot}deg) scale(${step.isMe ? 0.96 : 0.78})`), offset: 0.88 },
+          { opacity: 0, transform: pos(step.pt.x, step.pt.y, `rotate(${rot}deg) scale(${step.isMe ? 0.92 : 0.7})`) },
         ],
-        { duration: 220, easing: "ease-out" },
+        { duration: flyDuration, delay, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
         handles.active
-      );
-    }
-  });
+      ).then(() => el.remove());
+      flyPromises.push(flyP);
 
-  await Promise.all([...flyPromises, ...flipPromises, openPromise]);
-  for (const s of opts.handSlotEls) s.style.opacity = "";
-  if (opts.openingCardEl) opts.openingCardEl.style.opacity = "";
+      if (step.isMe && step.mySlotIdx >= 0) {
+        const slotEl = opts.handSlotEls[step.mySlotIdx];
+        if (slotEl) {
+          const flipP = new Promise<void>((resolve) => {
+            const tid = window.setTimeout(() => {
+              if (!slotEl.isConnected) {
+                resolve();
+                return;
+              }
+              slotEl.style.opacity = "1";
+              const base = slotEl.style.transform || "";
+              runAnim(
+                slotEl,
+                [
+                  { opacity: 0.25, transform: `${base} scaleX(0.06) scale(0.92)` },
+                  { opacity: 1, transform: `${base} scaleX(1.05) scale(1.03)`, offset: 0.65 },
+                  { opacity: 1, transform: `${base} scaleX(1) scale(1)` },
+                ],
+                { duration: 280, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.1)", fill: "none" },
+                handles.active
+              ).then(() => resolve());
+            }, delay + Math.max(0, flyDuration - 50));
+            timers.push(tid);
+          });
+          flipPromises.push(flipP);
+        }
+      } else if (!step.isMe) {
+        const badgeEl = oppBadgeEls.get(step.id);
+        if (badgeEl) {
+          const tid = window.setTimeout(() => {
+            if (!badgeEl.isConnected) return;
+            const nextCount = (oppCounts.get(step.id) ?? 0) + 1;
+            oppCounts.set(step.id, nextCount);
+            badgeEl.textContent = String(nextCount);
+            popBadge(badgeEl, 1.24, 220, handles.active);
+          }, delay + Math.max(0, flyDuration - 40));
+          timers.push(tid);
+        }
+      }
+    }
+
+    // Wait for every dealt card to land and flip face up
+    await Promise.all([...flyPromises, ...flipPromises]);
+
+    // Flip opening card from deck onto the discard pile
+    const openFly = makeCardBackEl(opts.cardWidth);
+    handles.overlay.appendChild(openFly);
+    const openPromise = runAnim(
+      openFly,
+      [
+        { opacity: 1, transform: pos(opts.deckPt.x, opts.deckPt.y, "scaleX(1) scale(0.96)") },
+        {
+          opacity: 1,
+          transform: pos((opts.deckPt.x + opts.discardPt.x) / 2, opts.deckPt.y - 28, "scaleX(0.04) scale(1.08)"),
+          offset: 0.5,
+        },
+        { opacity: 0, transform: pos(opts.discardPt.x, opts.discardPt.y, "scaleX(1) scale(1)") },
+      ],
+      { duration: 420, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+      handles.active
+    ).then(() => {
+      openFly.remove();
+      for (const u of underEls) {
+        u.style.opacity = "1";
+        runAnim(u, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: "ease-out" }, handles.active);
+      }
+      if (opts.openingCardEl) {
+        opts.openingCardEl.style.opacity = "1";
+        return runAnim(
+          opts.openingCardEl,
+          [
+            { opacity: 0.35, transform: "scaleX(0.08) scale(1.08)" },
+            { opacity: 1, transform: "scaleX(1.04) scale(1.03)", offset: 0.6 },
+            { opacity: 1, transform: "scaleX(1) scale(1)" },
+          ],
+          { duration: 280, easing: "cubic-bezier(0.2, 0.9, 0.3, 1.05)" },
+          handles.active
+        );
+      }
+      return undefined;
+    });
+
+    await openPromise;
+  } finally {
+    for (const tid of timers) window.clearTimeout(tid);
+    for (const s of opts.handSlotEls) s.style.opacity = "";
+    for (const u of underEls) u.style.opacity = "";
+    if (opts.openingCardEl) opts.openingCardEl.style.opacity = "";
+    for (const [id, badgeEl] of oppBadgeEls) {
+      if (!badgeEl.isConnected) continue;
+      const liveCount = opts.getLiveSeatCount?.(id);
+      if (typeof liveCount === "number") {
+        badgeEl.textContent = String(liveCount);
+      }
+    }
+  }
 }
 
 /** 2 & 3. Play a card: mine lifts & spins into discard with bounce; opponent's flips face up mid-flight. */
@@ -293,7 +381,7 @@ export async function animatePlayCard(
 ): Promise<void> {
   if (isReducedMotion()) {
     if (opts.discardWrapEl) {
-      await runAnim(opts.discardWrapEl, [{ opacity: 0.4 }, { opacity: 1 }], { duration: 180 }, handles.active);
+      await runAnim(opts.discardWrapEl, [{ opacity: 0.4 }, { opacity: 1 }], { duration: 220 }, handles.active);
     }
     return;
   }
@@ -301,17 +389,17 @@ export async function animatePlayCard(
   if (opts.isMe) {
     const el = cloneCardVisual(opts.faceCardEl, opts.width);
     handles.overlay.appendChild(el);
-    const liftY = opts.fromPt.y - 24;
+    const liftY = opts.fromPt.y - 28;
     await runAnim(
       el,
       [
         { opacity: 1, transform: pos(opts.fromPt.x, opts.fromPt.y, "scale(0.92) rotate(-3deg)") },
-        { opacity: 1, transform: pos(opts.fromPt.x, liftY, "scale(1.1) rotate(-8deg)"), offset: 0.22 },
+        { opacity: 1, transform: pos(opts.fromPt.x, liftY, "scale(1.1) rotate(-8deg)"), offset: 0.24 },
         { opacity: 1, transform: pos(opts.toPt.x, opts.toPt.y - 6, "scale(1.06) rotate(5deg)"), offset: 0.8 },
         { opacity: 1, transform: pos(opts.toPt.x, opts.toPt.y, "scale(0.96) rotate(-1deg)"), offset: 0.92 },
         { opacity: 0, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1) rotate(0deg)") },
       ],
-      { duration: 340, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+      { duration: 520, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
       handles.active
     );
     el.remove();
@@ -319,7 +407,7 @@ export async function animatePlayCard(
       runAnim(
         opts.discardWrapEl,
         [{ transform: "scale(0.94)" }, { transform: "scale(1.05)" }, { transform: "scale(1)" }],
-        { duration: 160, easing: "ease-out" },
+        { duration: 220, easing: "ease-out" },
         handles.active
       );
     }
@@ -332,7 +420,7 @@ export async function animatePlayCard(
   handles.overlay.appendChild(backEl);
   handles.overlay.appendChild(faceEl);
   const midX = (opts.fromPt.x + opts.toPt.x) / 2;
-  const midY = (opts.fromPt.y + opts.toPt.y) / 2 - 22;
+  const midY = (opts.fromPt.y + opts.toPt.y) / 2 - 26;
 
   await Promise.all([
     runAnim(
@@ -343,7 +431,7 @@ export async function animatePlayCard(
         { opacity: 0, transform: pos(midX, midY, "scale(1.02) scaleX(0) rotate(0deg)"), offset: 0.5 },
         { opacity: 0, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1) scaleX(0)") },
       ],
-      { duration: 350, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+      { duration: 540, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
       handles.active
     ),
     runAnim(
@@ -355,7 +443,7 @@ export async function animatePlayCard(
         { opacity: 1, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1.05) scaleX(1) rotate(-2deg)"), offset: 0.86 },
         { opacity: 0, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1) scaleX(1) rotate(0deg)") },
       ],
-      { duration: 350, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+      { duration: 540, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
       handles.active
     ),
   ]);
@@ -365,7 +453,7 @@ export async function animatePlayCard(
     runAnim(
       opts.discardWrapEl,
       [{ transform: "scale(0.95)" }, { transform: "scale(1.05)" }, { transform: "scale(1)" }],
-      { duration: 150, easing: "ease-out" },
+      { duration: 220, easing: "ease-out" },
       handles.active
     );
   }
@@ -384,7 +472,7 @@ export async function animateDrawSingle(
   }
 ): Promise<void> {
   if (isReducedMotion()) {
-    if (!opts.isMe && opts.opponentBadgeEl) popBadge(opts.opponentBadgeEl, 1.2, 200, handles.active);
+    if (!opts.isMe && opts.opponentBadgeEl) popBadge(opts.opponentBadgeEl, 1.2, 240, handles.active);
     return;
   }
 
@@ -395,7 +483,7 @@ export async function animateDrawSingle(
     const faceEl = cloneCardVisual(opts.faceCardEl, Math.round(opts.width * 0.88));
     handles.overlay.appendChild(faceEl);
     const midX = (opts.deckPt.x + opts.toPt.x) / 2;
-    const midY = (opts.deckPt.y + opts.toPt.y) / 2 - 20;
+    const midY = (opts.deckPt.y + opts.toPt.y) / 2 - 24;
     await Promise.all([
       runAnim(
         backEl,
@@ -405,7 +493,7 @@ export async function animateDrawSingle(
           { opacity: 0, transform: pos(midX, midY, "scale(1.04) scaleX(0)"), offset: 0.5 },
           { opacity: 0, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1) scaleX(0)") },
         ],
-        { duration: 330, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+        { duration: 500, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
         handles.active
       ),
       runAnim(
@@ -417,7 +505,7 @@ export async function animateDrawSingle(
           { opacity: 1, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1.02) scaleX(1)"), offset: 0.88 },
           { opacity: 0, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1) scaleX(1)") },
         ],
-        { duration: 330, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+        { duration: 500, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
         handles.active
       ),
     ]);
@@ -433,16 +521,16 @@ export async function animateDrawSingle(
       { opacity: 1, transform: pos(opts.toPt.x, opts.toPt.y, "scale(0.72) rotate(8deg)"), offset: 0.88 },
       { opacity: 0, transform: pos(opts.toPt.x, opts.toPt.y, "scale(0.6) rotate(10deg)") },
     ],
-    { duration: 290, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+    { duration: 440, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
     handles.active
   );
   backEl.remove();
   if (opts.opponentBadgeEl) {
-    popBadge(opts.opponentBadgeEl, 1.4, 240, handles.active);
+    popBadge(opts.opponentBadgeEl, 1.4, 280, handles.active);
   }
 }
 
-/** 6. Taking a draw stack: staggered cards with running counter (+1, +2, +3...) + bonus card last (<1.5s even for 20!). */
+/** 6. Taking a draw stack: staggered cards with running counter (+1, +2, +3...) + optional bonus card last (<1.5s without bonus even for 20!). */
 export async function animatePenaltyStack(
   handles: AnimHandles,
   opts: {
@@ -464,19 +552,20 @@ export async function animatePenaltyStack(
     tag.style.left = `${opts.toPt.x}px`;
     tag.style.top = `${opts.toPt.y - 36}px`;
     handles.overlay.appendChild(tag);
-    await runAnim(tag, [{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 480 }, handles.active);
+    await runAnim(tag, [{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 560 }, handles.active);
     tag.remove();
     return;
   }
 
-  // Budget strictly under 1.5s even for 20+ cards:
-  // penalty phase <= 740ms, pause 100ms, bonus card 240ms => total <= 1080ms!
-  const flyDuration = 200;
-  const maxPenaltyBudget = 740;
+  // Smooth & readable while staying comfortably under 1.5s even for 20+ cards:
+  // without bonus: penalty phase <= 1240ms + 200ms fade => ~1440ms
+  // with bonus:    penalty phase <= 980ms + 150ms pause + 320ms bonus => ~1450ms
+  const flyDuration = 340;
+  const maxPenaltyBudget = opts.includeBonus ? 980 : 1240;
   const visualCount = Math.min(count, 10);
   const stepMs =
     visualCount > 1
-      ? Math.max(22, Math.floor((maxPenaltyBudget - flyDuration) / (visualCount - 1)))
+      ? Math.max(32, Math.min(130, Math.floor((maxPenaltyBudget - flyDuration) / (visualCount - 1))))
       : 0;
 
   // Running count badge (+1, +2, +3 ... +count)
@@ -502,10 +591,10 @@ export async function animatePenaltyStack(
       counterEl.textContent = `+${displayedN}`;
       counterEl.animate(
         [{ transform: "translate(-50%, -50%) scale(1.28)" }, { transform: "translate(-50%, -50%) scale(1)" }],
-        { duration: 110, easing: "ease-out" }
+        { duration: 150, easing: "ease-out" }
       );
       if (!opts.isMe && opts.opponentBadgeEl) {
-        popBadge(opts.opponentBadgeEl, 1.24, 140, handles.active);
+        popBadge(opts.opponentBadgeEl, 1.24, 180, handles.active);
       }
     }, delay + Math.round(flyDuration * 0.55));
 
@@ -528,7 +617,7 @@ export async function animatePenaltyStack(
 
   if (opts.includeBonus) {
     // Short dramatic pause before the BONUS card
-    await waitMs(100);
+    await waitMs(150);
     counterEl.textContent = "BONUS!";
     counterEl.classList.add("is-bonus");
     counterEl.animate(
@@ -537,7 +626,7 @@ export async function animatePenaltyStack(
         { transform: "translate(-50%, -50%) scale(1.22)" },
         { transform: "translate(-50%, -50%) scale(1)" },
       ],
-      { duration: 200, easing: "cubic-bezier(0.2, 1.3, 0.35, 1)" }
+      { duration: 240, easing: "cubic-bezier(0.2, 1.3, 0.35, 1)" }
     );
 
     const bonusEl = makeCardBackEl(Math.round(opts.width * 0.86));
@@ -550,13 +639,13 @@ export async function animatePenaltyStack(
         { opacity: 1, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1.08) rotate(3deg)"), offset: 0.82 },
         { opacity: 0, transform: pos(opts.toPt.x, opts.toPt.y, "scale(1) rotate(0deg)") },
       ],
-      { duration: 240, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+      { duration: 320, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
       handles.active
     );
     bonusEl.remove();
   }
 
-  await runAnim(counterEl, [{ opacity: 1 }, { opacity: 0 }], { duration: 120 }, handles.active);
+  await runAnim(counterEl, [{ opacity: 1 }, { opacity: 0 }], { duration: 200 }, handles.active);
   counterEl.remove();
 }
 
@@ -577,7 +666,7 @@ export async function animateSkipStamp(handles: AnimHandles, targetPt: Point): P
         { opacity: 1, transform: "translate(-50%, -50%) rotate(-14deg) scale(1.04)", offset: 0.7 },
         { opacity: 0, transform: "translate(-50%, -50%) rotate(-12deg) scale(1.12)" },
       ];
-  await runAnim(el, kfs, { duration: 420, easing: "ease-out" }, handles.active);
+  await runAnim(el, kfs, { duration: 640, easing: "ease-out" }, handles.active);
   el.remove();
 }
 
@@ -598,7 +687,7 @@ export async function animateWildBurst(handles: AnimHandles, centerPt: Point, co
         { opacity: 0.55, transform: "translate(-50%, -50%) scale(1.7)", offset: 0.55 },
         { opacity: 0, transform: "translate(-50%, -50%) scale(2.6)" },
       ];
-  await runAnim(ring, kfs, { duration: 380, easing: "cubic-bezier(0.2, 0.85, 0.25, 1)" }, handles.active);
+  await runAnim(ring, kfs, { duration: 540, easing: "cubic-bezier(0.2, 0.85, 0.25, 1)" }, handles.active);
   ring.remove();
 }
 
@@ -607,7 +696,7 @@ export async function animatePopupText(
   handles: AnimHandles,
   text: string,
   tone: "uno" | "catch" | "win",
-  duration = 720
+  duration = 1050
 ): Promise<void> {
   const el = document.createElement("div");
   el.className = `fx-popup-text tone-${tone}`;
@@ -679,7 +768,7 @@ export async function animateReshuffle(
           { opacity: 1, transform: pos(midX, midY, `rotate(${-18 + i * 6}deg) scale(0.95)`), offset: 0.5 },
           { opacity: 0, transform: pos(deckPt.x, deckPt.y, "rotate(0deg) scale(0.88)") },
         ],
-        { duration: 320, delay: i * 55, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
+        { duration: 480, delay: i * 80, easing: "cubic-bezier(0.22, 0.85, 0.25, 1)", fill: "both" },
         handles.active
       ).then(() => el.remove())
     );

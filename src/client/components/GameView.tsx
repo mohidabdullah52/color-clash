@@ -469,7 +469,12 @@ export function GameView({
           }
 
           if (evt.type === "game_started" && deckPt && discardPt) {
-            const slots = Array.from(handSlotRefs.current.values());
+            const slots = (r.game?.myHand ?? [])
+              .map((c) => handSlotRefs.current.get(c.id))
+              .filter((el): el is HTMLButtonElement => Boolean(el));
+            const underEls = Array.from(
+              discardWrapRef.current?.querySelectorAll<HTMLElement>(".discard-under") ?? []
+            );
             await animateDeal(handles, {
               deckPt,
               discardPt,
@@ -477,8 +482,14 @@ export function GameView({
               handSize: batch.handSize,
               myId,
               targetForPlayer,
+              badgeForPlayer: (id) => seatBadgeRefs.current.get(id) ?? null,
+              getLiveSeatCount: (id) => {
+                const s = roomRef.current.seats.find((x) => x.id === id);
+                return s && !s.finished ? s.cardCount : null;
+              },
               cardWidth: cardW,
               discardEl: discardWrapRef.current,
+              discardUnderEls: underEls,
               handSlotEls: slots,
               openingCardEl: discardCardRef.current,
             });
@@ -528,7 +539,7 @@ export function GameView({
             if (kind === "draw2" || kind === "wild4") {
               popBadge(stackBadgeRef.current, 1.48, 300, handles.active);
               if (kind === "wild4") {
-                shakeElement(tableStageRef.current, 9, 320, handles.active);
+                shakeElement(tableStageRef.current, 9, 420, handles.active);
               }
             }
 
@@ -580,7 +591,7 @@ export function GameView({
             }
             if (faceEl) {
               faceEl.style.opacity = "";
-              faceEl.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 160 });
+              faceEl.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 260 });
             }
             continue;
           }
@@ -616,7 +627,7 @@ export function GameView({
 
           if (evt.type === "uno_called") {
             sfx.uno();
-            animatePopupText(handles, "UNO!", "uno", 680);
+            animatePopupText(handles, "UNO!", "uno", 1000);
             continue;
           }
 
@@ -630,7 +641,7 @@ export function GameView({
                 : `${nameOf(evt.playerId)} caught ${nameOf(evt.targetId)}! +2`,
               "warn"
             );
-            animatePopupText(handles, "CAUGHT! +2", "catch", 760);
+            animatePopupText(handles, "CAUGHT! +2", "catch", 1100);
             if (toPt) {
               await animatePenaltyStack(handles, {
                 isMe,
@@ -650,7 +661,7 @@ export function GameView({
             const place = evt.place ?? 1;
             const label = evt.playerId === myId ? `YOU FINISHED #${place}!` : `#${place} ${nameOf(evt.playerId).toUpperCase()}!`;
             spawnConfettiBurst(handles, 32);
-            await animatePopupText(handles, label, "win", 820);
+            await animatePopupText(handles, label, "win", 1150);
             continue;
           }
 
