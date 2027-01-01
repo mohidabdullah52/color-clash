@@ -763,16 +763,14 @@ export function GameView({
             </div>
           </div>
 
-          {game.pendingDraw === 0 && (
-            <div
-              className="color-status-pill"
-              data-color={game.currentColor}
-              aria-label={`Current color: ${COLOR_NAME[game.currentColor]}`}
-            >
-              <ColorShape color={game.currentColor} size="14px" />
-              <span>{COLOR_NAME[game.currentColor].toUpperCase()}</span>
-            </div>
-          )}
+          <div
+            className="color-status-pill"
+            data-color={game.currentColor}
+            aria-label={`Current color: ${COLOR_NAME[game.currentColor]}`}
+          >
+            <ColorShape color={game.currentColor} size="14px" />
+            <span>{COLOR_NAME[game.currentColor].toUpperCase()}</span>
+          </div>
 
           <div
             className={`table-banner ${
@@ -800,17 +798,22 @@ export function GameView({
         {/* Phone action rail */}
         {!isDesktop && (
           <div className="phone-action-rail">
-            {canTakePenalty ? (
-              <button
-                type="button"
-                className="chunky-btn chunky-red take-penalty-btn"
-                onClick={() => {
-                  sfx.penalty();
-                  send({ type: "take_penalty" });
-                }}
-              >
-                TAKE {game.pendingDraw}
-              </button>
+            {room.you.isSpectator || mySeat?.finished ? (
+              renderEmojiControl(false)
+            ) : canTakePenalty ? (
+              <>
+                <button
+                  type="button"
+                  className="chunky-btn chunky-red take-penalty-btn"
+                  onClick={() => {
+                    sfx.penalty();
+                    send({ type: "take_penalty" });
+                  }}
+                >
+                  TAKE {game.pendingDraw}
+                </button>
+                {renderEmojiControl(false)}
+              </>
             ) : canPass ? (
               <>
                 <button

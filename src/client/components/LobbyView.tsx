@@ -197,7 +197,11 @@ export function LobbyView({ room, connected, send, onLeave }: LobbyViewProps) {
             </button>
           ) : (
             <div className="lobby-waiting-note">
-              Waiting for the host to start...
+              Waiting for{" "}
+              <strong>
+                {room.seats.find((s) => s.id === room.hostId)?.name ?? "the host"}
+              </strong>{" "}
+              to start...
             </div>
           )}
         </div>

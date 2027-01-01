@@ -1096,8 +1096,8 @@ button:disabled {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
-  box-shadow: 0 2px 0 #991022;
-  animation: pulseSoft 750ms ease-in-out infinite;
+  box-shadow: 0 2px 0 #991022, 0 0 0 0 rgba(255, 93, 116, 0.75);
+  animation: catchGlow 900ms ease-in-out infinite;
 }
 
 /* Center cluster */
@@ -1392,10 +1392,10 @@ button:disabled {
 .table-banner.stack {
   font-size: 18px;
   color: #ffffff;
-  margin-top: 22px;
+  margin-top: 4px;
 }
 .game-screen.is-desktop .table-banner.stack {
-  margin-top: 38px;
+  margin-top: 6px;
 }
 
 /* Phone action rail */
@@ -1545,6 +1545,10 @@ button:disabled {
   position: relative;
   flex-shrink: 0;
   transition: transform 140ms ease, filter 140ms ease;
+}
+
+.hand-card-slot .cc-card {
+  pointer-events: none;
 }
 
 .scroll-slot {
@@ -1939,6 +1943,11 @@ button:disabled {
 @keyframes pulseSoft {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.06); }
+}
+
+@keyframes catchGlow {
+  0%, 100% { box-shadow: 0 2px 0 #991022, 0 0 0 0 rgba(255, 93, 116, 0.78); }
+  50% { box-shadow: 0 2px 0 #991022, 0 0 0 6px rgba(255, 93, 116, 0); }
 }
 
 @keyframes floatUp {
