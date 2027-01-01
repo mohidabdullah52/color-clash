@@ -135,9 +135,9 @@ describe("Reconnect & Durable Object timer logic", () => {
       rng: makeRng(7),
     });
 
-    // Timeout on +4 stack: draws 4 penalty + 1 bonus card = +5, clears stack, ends turn
+    // Timeout on +4 (draw2) stack: draws 4 penalty cards, clears stack, skips turn once (no double-skip!)
     expect(room.game!.pendingDraw).toBe(0);
-    expect(room.game!.players.human.hand.length).toBe(startingHandLen + 5);
+    expect(room.game!.players.human.hand.length).toBe(startingHandLen + 4);
     expect(getCurrentPlayerId(room.game!)).toBe("bot1");
   });
 

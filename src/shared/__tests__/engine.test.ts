@@ -227,16 +227,16 @@ describe("Draw stacks (+2 and +4, no mixing)", () => {
   });
 });
 
-describe("Penalty + Bonus card rule", () => {
-  it("draws full penalty + 1 legal bonus card, allows ONLY bonus card to be played", () => {
+describe("Penalty rules (+2 skips turn vs +4 keeps turn)", () => {
+  it("on +2 / +2 chain: draws full penalty and immediately skips the player's turn", () => {
     const state = makeTestState({
       discardPile: [{ id: "top", color: "red", kind: "draw2" }],
       currentColor: "red",
-      pendingDraw: 2,
+      pendingDraw: 4,
       pendingDrawType: "draw2",
       drawPile: [
-        // pop order is from end of array: penalty1=d3, penalty2=d2, bonus=d1 (red 5 = legal!)
-        { id: "bonus_legal", color: "red", kind: "number", number: 5 },
+        { id: "pen4", color: "red", kind: "number", number: 5 },
+        { id: "pen3", color: "green", kind: "number", number: 6 },
         { id: "pen2", color: "blue", kind: "number", number: 1 },
         { id: "pen1", color: "yellow", kind: "number", number: 2 },
       ],
@@ -268,33 +268,31 @@ describe("Penalty + Bonus card rule", () => {
 
     expect(res.state.pendingDraw).toBe(0);
     expect(res.state.pendingDrawType).toBeNull();
-    // 1 starting + 2 penalty + 1 bonus = 4
-    expect(res.state.players.p1.hand).toHaveLength(4);
-    expect(res.state.bonusCardId).toBe("bonus_legal");
+    // 1 starting + 4 penalty = 5 (no extra bonus card on +2)
+    expect(res.state.players.p1.hand).toHaveLength(5);
+    expect(res.state.bonusCardId).toBeNull();
     expect(res.state.autoEndPending).toBe(false);
-    expect(getPlayableCardIds(res.state, "p1")).toEqual(["bonus_legal"]);
-
-    // Playing an old legal card (or penalty card) must be rejected
-    expect(playCard(res.state, "p1", "old_legal").ok).toBe(false);
-
-    // Playing the bonus card is allowed
-    const played = playCard(res.state, "p1", "bonus_legal");
-    expect(played.ok).toBe(true);
-    if (!played.ok) return;
-    expect(getCurrentPlayerId(played.state)).toBe("p2");
+    // Turn is skipped immediately to p2
+    expect(getCurrentPlayerId(res.state)).toBe("p2");
+    expect(res.events.some((e) => e.type === "penalty_taken" && e.skipped === true)).toBe(true);
+    expect(res.events.some((e) => e.type === "player_skipped" && e.targetId === "p1")).toBe(true);
   });
 
-  it("sets autoEndPending when bonus card is NOT legal", () => {
+  it("on +4 / +4 chain: draws full penalty and KEEPS turn so any legal card can be played", () => {
     const state = makeTestState({
-      discardPile: [{ id: "top", color: "red", kind: "draw2" }],
+      discardPile: [{ id: "top", color: "wild", kind: "wild4", chosenColor: "red" }],
       currentColor: "red",
-      pendingDraw: 2,
-      pendingDrawType: "draw2",
+      pendingDraw: 8,
+      pendingDrawType: "wild4",
       drawPile: [
-        // bonus is blue 7 -> NOT legal on red +2
-        { id: "bonus_bad", color: "blue", kind: "number", number: 7 },
-        { id: "pen2", color: "red", kind: "number", number: 1 },
-        { id: "pen1", color: "yellow", kind: "number", number: 2 },
+        { id: "pen8", color: "blue", kind: "number", number: 8 },
+        { id: "pen7", color: "green", kind: "number", number: 7 },
+        { id: "pen6", color: "yellow", kind: "number", number: 6 },
+        { id: "pen5", color: "blue", kind: "number", number: 5 },
+        { id: "pen4", color: "green", kind: "number", number: 4 },
+        { id: "pen3", color: "yellow", kind: "number", number: 3 },
+        { id: "pen2", color: "blue", kind: "number", number: 1 },
+        { id: "pen1", color: "red", kind: "number", number: 2 },
       ],
       players: {
         p1: {
@@ -322,7 +320,67 @@ describe("Penalty + Bonus card rule", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
 
-    expect(res.state.players.p1.hand).toHaveLength(4);
+    expect(res.state.pendingDraw).toBe(0);
+    expect(res.state.pendingDrawType).toBeNull();
+    // 1 starting + 8 penalty = 9
+    expect(res.state.players.p1.hand).toHaveLength(9);
+    // Turn stays on p1 — NOT skipped, no bonus lock!
+    expect(getCurrentPlayerId(res.state)).toBe("p1");
+    expect(res.state.bonusCardId).toBeNull();
+    expect(res.state.hasDrawnThisTurn).toBe(true);
+    expect(res.state.autoEndPending).toBe(false);
+    expect(res.events.some((e) => e.type === "penalty_taken" && e.skipped === false)).toBe(true);
+
+    // Can play ANY legal card (old_red OR pen1)!
+    const playable = getPlayableCardIds(res.state, "p1");
+    expect(playable).toContain("old_red");
+    expect(playable).toContain("pen1");
+
+    const played = playCard(res.state, "p1", "old_red");
+    expect(played.ok).toBe(true);
+    if (!played.ok) return;
+    expect(getCurrentPlayerId(played.state)).toBe("p2");
+  });
+
+  it("on +4: sets autoEndPending when player holds NO legal card after drawing penalty", () => {
+    const state = makeTestState({
+      discardPile: [{ id: "top", color: "wild", kind: "wild4", chosenColor: "red" }],
+      currentColor: "red",
+      pendingDraw: 4,
+      pendingDrawType: "wild4",
+      drawPile: [
+        { id: "pen4", color: "blue", kind: "number", number: 7 },
+        { id: "pen3", color: "green", kind: "number", number: 6 },
+        { id: "pen2", color: "blue", kind: "number", number: 1 },
+        { id: "pen1", color: "yellow", kind: "number", number: 2 },
+      ],
+      players: {
+        p1: {
+          id: "p1",
+          hand: [{ id: "old_blue", color: "blue", kind: "number", number: 9 }],
+          finished: false,
+          unoCalled: false,
+        },
+        p2: {
+          id: "p2",
+          hand: [{ id: "p2c", color: "green", kind: "number", number: 3 }],
+          finished: false,
+          unoCalled: false,
+        },
+        p3: {
+          id: "p3",
+          hand: [{ id: "p3c", color: "blue", kind: "number", number: 3 }],
+          finished: false,
+          unoCalled: false,
+        },
+      },
+    });
+
+    const res = takePenalty(state, "p1");
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.state.players.p1.hand).toHaveLength(5);
     expect(res.state.autoEndPending).toBe(true);
     expect(getPlayableCardIds(res.state, "p1")).toEqual([]);
 
@@ -504,8 +562,8 @@ describe("Deck exhaustion: reshuffle mid-penalty and fresh 108-card deck", () =>
     expect(res.ok).toBe(true);
     if (!res.ok) return;
 
-    // Drew 4 penalty + 1 bonus = 5 cards. Total deck had 1 + 2 reshuffled = 3, so fresh 108-card deck was also added!
-    expect(res.state.players.p1.hand).toHaveLength(6);
+    // Drew 4 penalty cards. Total deck had 1 + 2 reshuffled = 3, so fresh 108-card deck was also added!
+    expect(res.state.players.p1.hand).toHaveLength(5);
     expect(res.events.some((e) => e.type === "deck_reshuffled")).toBe(true);
     expect(res.events.some((e) => e.type === "fresh_deck_added")).toBe(true);
 
@@ -671,14 +729,14 @@ describe("Timeouts and two-step Wild color choice", () => {
     expect(manual.state.currentColor).toBe("yellow");
   });
 
-  it("timeout facing a stack takes penalty + bonus and ends turn without playing", () => {
+  it("timeout facing a +2 stack draws penalty and skips turn ONCE (no double-skip)", () => {
     const state = makeTestState({
       discardPile: [{ id: "top", color: "red", kind: "draw2" }],
       currentColor: "red",
       pendingDraw: 2,
       pendingDrawType: "draw2",
       drawPile: [
-        { id: "bonus_legal", color: "red", kind: "number", number: 5 },
+        { id: "extra", color: "red", kind: "number", number: 5 },
         { id: "pen2", color: "blue", kind: "number", number: 1 },
         { id: "pen1", color: "yellow", kind: "number", number: 2 },
       ],
@@ -707,9 +765,10 @@ describe("Timeouts and two-step Wild color choice", () => {
     const timedOut = handleTimeout(state);
     expect(timedOut.ok).toBe(true);
     if (!timedOut.ok) return;
-    expect(timedOut.state.players.p1.hand).toHaveLength(3);
+    expect(timedOut.state.players.p1.hand).toHaveLength(2);
     expect(timedOut.state.pendingDraw).toBe(0);
     expect(timedOut.state.bonusCardId).toBeNull();
+    // Must land on p2 (NOT p3!)
     expect(getCurrentPlayerId(timedOut.state)).toBe("p2");
   });
 });
@@ -774,14 +833,15 @@ describe("Audit regression tests", () => {
     expect(callUno(autoEndState, "p1").ok).toBe(false);
   });
 
-  it("emits turn_passed (not bonus_kept) when auto-ending an unplayable penalty bonus card", () => {
+  it("emits turn_passed (not bonus_kept) when auto-ending an unplayable +4 penalty turn", () => {
     const state = makeTestState({
-      discardPile: [{ id: "top", color: "red", kind: "draw2" }],
+      discardPile: [{ id: "top", color: "wild", kind: "wild4", chosenColor: "red" }],
       currentColor: "red",
-      pendingDraw: 2,
-      pendingDrawType: "draw2",
+      pendingDraw: 4,
+      pendingDrawType: "wild4",
       drawPile: [
-        { id: "bonus_bad", color: "blue", kind: "number", number: 7 },
+        { id: "pen4", color: "blue", kind: "number", number: 7 },
+        { id: "pen3", color: "green", kind: "number", number: 6 },
         { id: "pen2", color: "yellow", kind: "number", number: 2 },
         { id: "pen1", color: "green", kind: "number", number: 3 },
       ],

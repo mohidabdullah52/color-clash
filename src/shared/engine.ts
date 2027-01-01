@@ -50,6 +50,7 @@ export interface GameEvent {
   color?: CardColor;
   count?: number;
   place?: number;
+  skipped?: boolean;
 }
 
 export interface GameState {
@@ -684,7 +685,11 @@ export function drawCard(
   return { ok: true, state: next, events };
 }
 
-/** Take the accumulated draw penalty PLUS one extra bonus card. */
+/**
+ * Take the accumulated draw penalty:
+ * - On +2 (or a +2 chain): draw the penalty cards and the player's turn is skipped immediately.
+ * - On +4 (or a +4 chain): draw the penalty cards and keep the turn (any legal card may be played, or End Turn).
+ */
 export function takePenalty(
   state: GameState,
   playerId: string,
@@ -703,6 +708,7 @@ export function takePenalty(
 
   const player = next.players[playerId];
   const penaltyCount = next.pendingDraw;
+  const penaltyType = next.pendingDrawType;
 
   // 1. Draw the full accumulated penalty, reset stack to zero.
   for (let i = 0; i < penaltyCount; i++) {
@@ -710,27 +716,30 @@ export function takePenalty(
   }
   next.pendingDraw = 0;
   next.pendingDrawType = null;
-
-  // 2. Draw one extra bonus card.
-  const bonusCard = drawOneCardMutable(next, events, rng);
-  player.hand.push(bonusCard);
   player.unoCalled = false;
   if (next.unoVulnerablePlayerId === playerId) {
     next.unoVulnerablePlayerId = null;
   }
 
-  events.push({ type: "penalty_taken", playerId, count: penaltyCount });
-
-  // 3. Check if the bonus card is legal on current top card and color.
-  if (isCardPlayableOnState(bonusCard, next)) {
-    next.bonusCardId = bonusCard.id;
-    next.hasDrawnThisTurn = true;
-  } else {
-    // 4. Not legal -> auto-end after short delay so the player sees what they drew.
-    next.bonusCardId = bonusCard.id;
-    next.hasDrawnThisTurn = true;
-    next.autoEndPending = true;
+  // 2. +2 (or +2 chain): player picks up the cards and their turn is skipped immediately.
+  if (penaltyType === "draw2") {
+    events.push({ type: "penalty_taken", playerId, count: penaltyCount, skipped: true });
+    events.push({ type: "player_skipped", targetId: playerId });
+    next.hasDrawnThisTurn = false;
+    next.bonusCardId = null;
+    next.autoEndPending = false;
+    next.turnNumber++;
+    next.currentIndex = getNextActiveIndex(next, next.currentIndex, next.direction, 1);
+    next.lastEvents = events;
+    return { ok: true, state: next, events };
   }
+
+  // 3. +4 (or +4 chain): player keeps their turn and may play ANY legal card (or End Turn).
+  events.push({ type: "penalty_taken", playerId, count: penaltyCount, skipped: false });
+  next.bonusCardId = null;
+  next.hasDrawnThisTurn = true;
+  const hasPlayable = player.hand.some((c) => isCardPlayableOnState(c, next));
+  next.autoEndPending = !hasPlayable;
 
   next.lastEvents = events;
   return { ok: true, state: next, events };
@@ -793,10 +802,14 @@ export function handleTimeout(
     return finishAutoEnd(state);
   }
 
-  // If facing a stack, take the penalty and the bonus card and end the turn without playing.
+  // If facing a stack, take the penalty and end the turn without playing.
   if (state.pendingDraw > 0) {
     const res = takePenalty(state, playerId, rng);
     if (!res.ok) return res;
+    // On +2 / +2 chain, takePenalty already skipped the turn — do NOT advance twice!
+    if (res.state.turnNumber !== state.turnNumber) {
+      return res;
+    }
     const endState = cloneState(res.state);
     endState.hasDrawnThisTurn = false;
     endState.bonusCardId = null;

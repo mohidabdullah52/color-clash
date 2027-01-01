@@ -589,8 +589,15 @@ export function GameView({
             const isMe = evt.playerId === myId;
             const toPt = targetForPlayer(evt.playerId);
             const count = evt.count ?? 0;
+            const wasSkipped = evt.skipped === true;
             showCue(
-              isMe ? `You drew +${count} + bonus!` : `${nameOf(evt.playerId)} drew +${count} + bonus`,
+              isMe
+                ? wasSkipped
+                  ? `You drew +${count} — skipped!`
+                  : `You drew +${count} — play a card!`
+                : wasSkipped
+                  ? `${nameOf(evt.playerId)} drew +${count} — skipped!`
+                  : `${nameOf(evt.playerId)} drew +${count}`,
               "warn"
             );
             if (toPt) {
@@ -600,7 +607,7 @@ export function GameView({
                 toPt,
                 width: cardW,
                 penaltyCount: count,
-                includeBonus: true,
+                includeBonus: false,
                 opponentBadgeEl: !isMe && evt.playerId ? seatBadgeRefs.current.get(evt.playerId) ?? null : null,
               });
             }
@@ -1135,7 +1142,9 @@ export function GameView({
               }}
               aria-label={
                 canTakePenalty
-                  ? `Take ${game.pendingDraw} cards plus 1 bonus`
+                  ? game.pendingDrawType === "draw2"
+                    ? `Take ${game.pendingDraw} cards (turn skipped)`
+                    : `Take ${game.pendingDraw} cards (keep your turn)`
                   : `Draw pile (${game.drawPileCount} left)`
               }
             >
