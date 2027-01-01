@@ -93,6 +93,7 @@ export function useRoomConnection(
   const pongTimeoutRef = useRef<number | null>(null);
   const closedByUserRef = useRef(false);
   const attemptRef = useRef(0);
+  const lastTurnRef = useRef<number | null>(null);
 
   const send = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;
@@ -204,6 +205,11 @@ export function useRoomConnection(
           setConnected(true);
           setState(msg.state);
           setServerOffset(msg.state.serverTime - Date.now());
+          const nextTurn = msg.state.game?.turnNumber ?? null;
+          if (lastTurnRef.current !== null && nextTurn !== lastTurnRef.current) {
+            setError(null);
+          }
+          lastTurnRef.current = nextTurn;
         } else if (msg.type === "error") {
           setError(msg.message);
           window.setTimeout(() => {

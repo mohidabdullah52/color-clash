@@ -321,6 +321,26 @@ export function GameView({
   const cueSeqRef = useRef(0);
   const drawClearTimerRef = useRef<number | null>(null);
   const cueClearTimerRef = useRef<number | null>(null);
+  const inFlightPlayRef = useRef<string | null>(null);
+  const inFlightTimerRef = useRef<number | null>(null);
+
+  const lockAction = useCallback((key: string) => {
+    inFlightPlayRef.current = key;
+    if (inFlightTimerRef.current) window.clearTimeout(inFlightTimerRef.current);
+    inFlightTimerRef.current = window.setTimeout(() => {
+      inFlightPlayRef.current = null;
+      inFlightTimerRef.current = null;
+    }, 650);
+  }, []);
+
+  // Release double-tap lock as soon as the server sends a fresh state update
+  useEffect(() => {
+    inFlightPlayRef.current = null;
+    if (inFlightTimerRef.current) {
+      window.clearTimeout(inFlightTimerRef.current);
+      inFlightTimerRef.current = null;
+    }
+  }, [game?.turnNumber, game?.topCard.id, game?.myHand, game?.pendingDraw, game?.hasDrawnThisTurn, game?.awaitingColorChoice]);
 
   const spawnFlights = useCallback((items: Omit<FlyingCardItem, "id">[]) => {
     if (items.length === 0 || prefersReducedMotion()) return;
@@ -348,6 +368,7 @@ export function GameView({
       window.clearTimeout(id);
       if (drawClearTimerRef.current) window.clearTimeout(drawClearTimerRef.current);
       if (cueClearTimerRef.current) window.clearTimeout(cueClearTimerRef.current);
+      if (inFlightTimerRef.current) window.clearTimeout(inFlightTimerRef.current);
     };
   }, []);
 
@@ -714,19 +735,24 @@ export function GameView({
 
   const handleCardClick = (card: CardModel, el: HTMLElement | null) => {
     if (!isMyTurn || !playableSet.has(card.id)) return;
+    if (inFlightPlayRef.current) return;
     lastClickOriginRef.current = getCenter(el);
     if (card.color === "wild") {
       setPendingWildCard(card);
       return;
     }
+    lockAction(`play:${card.id}`);
     send({ type: "play_card", cardId: card.id });
   };
 
   const handleColorPick = (color: CardColor) => {
+    if (inFlightPlayRef.current) return;
     if (pendingWildCard) {
+      lockAction(`play:${pendingWildCard.id}`);
       send({ type: "play_card", cardId: pendingWildCard.id, chosenColor: color });
       setPendingWildCard(null);
     } else if (isMyTurn && game.awaitingColorChoice) {
+      lockAction(`color:${color}`);
       send({ type: "choose_color", color });
     }
   };

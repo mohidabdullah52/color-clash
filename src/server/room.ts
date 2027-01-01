@@ -906,6 +906,15 @@ export class GameRoom extends DurableObject<Env> {
     })();
 
     if (!result.ok) {
+      // Silently ignore harmless duplicate taps on a card that was just played onto the discard pile
+      if (
+        data.type === "play_card" &&
+        typeof data.cardId === "string" &&
+        result.error === "Card not in hand." &&
+        room.game.discardPile.slice(-3).some((c) => c.id === data.cardId)
+      ) {
+        return;
+      }
       this.sendError(ws, result.error);
       return;
     }
