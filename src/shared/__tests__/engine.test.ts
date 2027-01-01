@@ -17,6 +17,7 @@ import {
   playCard,
   takePenalty,
 } from "../engine";
+import { chooseBotAction } from "../bots";
 
 /** Seeded PRNG (mulberry32) for reproducible tests. */
 function makeRng(seed: number) {
@@ -710,5 +711,145 @@ describe("Timeouts and two-step Wild color choice", () => {
     expect(timedOut.state.pendingDraw).toBe(0);
     expect(timedOut.state.bonusCardId).toBeNull();
     expect(getCurrentPlayerId(timedOut.state)).toBe("p2");
+  });
+});
+
+describe("Audit regression tests", () => {
+  it("blocks pre-calling UNO with 2 cards when no card is playable or turn is auto-ending", () => {
+    const unplayableState = makeTestState({
+      discardPile: [{ id: "top", color: "red", kind: "number", number: 4 }],
+      currentColor: "red",
+      players: {
+        p1: {
+          id: "p1",
+          hand: [
+            { id: "b1", color: "blue", kind: "number", number: 1 },
+            { id: "g2", color: "green", kind: "number", number: 2 },
+          ],
+          finished: false,
+          unoCalled: false,
+        },
+        p2: {
+          id: "p2",
+          hand: [{ id: "r1", color: "red", kind: "number", number: 1 }],
+          finished: false,
+          unoCalled: false,
+        },
+        p3: {
+          id: "p3",
+          hand: [{ id: "y1", color: "yellow", kind: "number", number: 1 }],
+          finished: false,
+          unoCalled: false,
+        },
+      },
+    });
+    expect(callUno(unplayableState, "p1").ok).toBe(false);
+
+    const autoEndState = makeTestState({
+      autoEndPending: true,
+      players: {
+        p1: {
+          id: "p1",
+          hand: [
+            { id: "r1", color: "red", kind: "number", number: 1 },
+            { id: "g2", color: "green", kind: "number", number: 2 },
+          ],
+          finished: false,
+          unoCalled: false,
+        },
+        p2: {
+          id: "p2",
+          hand: [{ id: "b1", color: "blue", kind: "number", number: 1 }],
+          finished: false,
+          unoCalled: false,
+        },
+        p3: {
+          id: "p3",
+          hand: [{ id: "y1", color: "yellow", kind: "number", number: 1 }],
+          finished: false,
+          unoCalled: false,
+        },
+      },
+    });
+    expect(callUno(autoEndState, "p1").ok).toBe(false);
+  });
+
+  it("emits turn_passed (not bonus_kept) when auto-ending an unplayable penalty bonus card", () => {
+    const state = makeTestState({
+      discardPile: [{ id: "top", color: "red", kind: "draw2" }],
+      currentColor: "red",
+      pendingDraw: 2,
+      pendingDrawType: "draw2",
+      drawPile: [
+        { id: "bonus_bad", color: "blue", kind: "number", number: 7 },
+        { id: "pen2", color: "yellow", kind: "number", number: 2 },
+        { id: "pen1", color: "green", kind: "number", number: 3 },
+      ],
+      players: {
+        p1: { id: "p1", hand: [], finished: false, unoCalled: false },
+        p2: {
+          id: "p2",
+          hand: [{ id: "g1", color: "green", kind: "number", number: 1 }],
+          finished: false,
+          unoCalled: false,
+        },
+        p3: {
+          id: "p3",
+          hand: [{ id: "y1", color: "yellow", kind: "number", number: 1 }],
+          finished: false,
+          unoCalled: false,
+        },
+      },
+    });
+
+    const pen = takePenalty(state, "p1");
+    expect(pen.ok).toBe(true);
+    if (!pen.ok) return;
+    expect(pen.state.autoEndPending).toBe(true);
+
+    const ended = finishAutoEnd(pen.state);
+    expect(ended.ok).toBe(true);
+    if (!ended.ok) return;
+    expect(ended.events.some((e) => e.type === "turn_passed")).toBe(true);
+    expect(ended.events.some((e) => e.type === "bonus_kept")).toBe(false);
+  });
+
+  it("Smart bot pre-calls UNO before stacking its second-to-last +2 or +4 card", () => {
+    const state2 = makeTestState({
+      discardPile: [{ id: "top", color: "red", kind: "draw2" }],
+      currentColor: "red",
+      pendingDraw: 2,
+      pendingDrawType: "draw2",
+      players: {
+        p1: {
+          id: "p1",
+          hand: [
+            { id: "b2", color: "blue", kind: "draw2" },
+            { id: "y5", color: "yellow", kind: "number", number: 5 },
+          ],
+          finished: false,
+          unoCalled: false,
+        },
+        p2: {
+          id: "p2",
+          hand: [{ id: "g1", color: "green", kind: "number", number: 1 }],
+          finished: false,
+          unoCalled: false,
+        },
+        p3: {
+          id: "p3",
+          hand: [{ id: "r1", color: "red", kind: "number", number: 1 }],
+          finished: false,
+          unoCalled: false,
+        },
+      },
+    });
+
+    let calls = 0;
+    for (let i = 0; i < 100; i++) {
+      const action = chooseBotAction(state2, "p1", "smart", makeRng(i + 1));
+      if (action?.type === "call_uno") calls++;
+    }
+    expect(calls).toBeGreaterThan(80);
   });
 });

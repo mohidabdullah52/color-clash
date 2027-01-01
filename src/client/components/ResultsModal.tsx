@@ -4,10 +4,15 @@ interface ResultsModalProps {
   room: RoomStateView;
   onRematch: () => void;
   onLobby: () => void;
+  onLeave: () => void;
 }
 
 const ORDINALS = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th"];
 const CONFETTI_COLORS = ["#f7b713", "#ef2e41", "#11a849", "#1677e8", "#ff6b81", "#ffffff"];
+
+function formatMemberName(name: string, isBot: boolean): string {
+  return isBot && !name.toLowerCase().includes("bot") ? `${name} bot` : name;
+}
 
 function TrophySvg() {
   return (
@@ -34,21 +39,25 @@ function TrophySvg() {
   );
 }
 
-export function ResultsModal({ room, onRematch, onLobby }: ResultsModalProps) {
+export function ResultsModal({ room, onRematch, onLobby, onLeave }: ResultsModalProps) {
   const game = room.game;
   if (!game || game.phase !== "finished") return null;
 
   const nameOf = (id: string) => {
     const s = room.seats.find((seat) => seat.id === id);
-    if (s) return s.name;
-    return room.scoreboard[id]?.name ?? "Player";
+    if (s) return formatMemberName(s.name, s.isBot);
+    const sc = room.scoreboard[id];
+    if (sc) return formatMemberName(sc.name, sc.isBot);
+    return "Player";
   };
 
+  const hostName = room.hostId ? nameOf(room.hostId) : "the host";
   const winnerId = game.finishOrder[0];
   const winnerName = winnerId ? nameOf(winnerId) : "Player";
   const scores = Object.entries(room.scoreboard).sort(
     ([, a], [, b]) => b.wins - a.wins || a.losses - b.losses
   );
+  const compact = room.seats.length >= 5;
 
   return (
     <div className="results-screen" role="dialog" aria-modal="true" aria-label="Game Results">
@@ -69,7 +78,7 @@ export function ResultsModal({ room, onRematch, onLobby }: ResultsModalProps) {
         ))}
       </div>
 
-      <div className="results-inner">
+      <div className={`results-inner ${compact ? "is-compact" : ""}`}>
         <TrophySvg />
         <h1 className="results-title">{winnerName.toUpperCase()} WINS!</h1>
 
@@ -82,7 +91,7 @@ export function ResultsModal({ room, onRematch, onLobby }: ResultsModalProps) {
                 <span className={`rank-pill ${badgeClass}`}>
                   {ORDINALS[idx] ?? `${idx + 1}th`}
                 </span>
-                <span className="rank-name">
+                <span className="rank-name" title={nameOf(id)}>
                   {nameOf(id)}
                   {id === room.you.id ? " (you)" : ""}
                 </span>
@@ -92,7 +101,7 @@ export function ResultsModal({ room, onRematch, onLobby }: ResultsModalProps) {
           {game.loserId && (
             <div className="results-rank-row">
               <span className="rank-pill loser">LOSER</span>
-              <span className="rank-name">
+              <span className="rank-name" title={nameOf(game.loserId)}>
                 {nameOf(game.loserId)}
                 {game.loserId === room.you.id ? " (you)" : ""}
               </span>
@@ -102,33 +111,43 @@ export function ResultsModal({ room, onRematch, onLobby }: ResultsModalProps) {
 
         <div className="results-actions">
           {room.you.isHost ? (
-            <button
-              type="button"
-              className="chunky-btn chunky-green results-main-btn"
-              onClick={onRematch}
-            >
-              REMATCH
-            </button>
+            <>
+              <button
+                type="button"
+                className="chunky-btn chunky-green results-main-btn"
+                onClick={onRematch}
+              >
+                REMATCH
+              </button>
+              <button
+                type="button"
+                className="chunky-btn chunky-blue results-sub-btn"
+                onClick={onLobby}
+              >
+                LOBBY
+              </button>
+            </>
           ) : (
-            <div className="lobby-waiting-note" style={{ marginBottom: 4 }}>
-              Waiting for host to start rematch...
-            </div>
+            <>
+              <div className="lobby-waiting-note" style={{ marginBottom: 0 }}>
+                Waiting for <strong>{hostName}</strong> to start rematch...
+              </div>
+              <button
+                type="button"
+                className="chunky-btn chunky-blue results-sub-btn"
+                onClick={onLeave}
+              >
+                LEAVE ROOM
+              </button>
+            </>
           )}
-
-          <button
-            type="button"
-            className="chunky-btn chunky-blue results-sub-btn"
-            onClick={onLobby}
-          >
-            LOBBY
-          </button>
         </div>
 
         {scores.length > 0 && (
           <div className="results-scoreboard">
             {scores.slice(0, 7).map(([id, entry]) => (
               <div key={id} className="mini-score-chip">
-                <span>{entry.name}</span>
+                <span>{formatMemberName(entry.name, entry.isBot)}</span>
                 <strong>{entry.wins}W · {entry.losses}L</strong>
               </div>
             ))}

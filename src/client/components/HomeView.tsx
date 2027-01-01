@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { BotDifficulty, HandSize } from "../../shared/engine";
 import { Card } from "./Card";
 
@@ -41,6 +41,15 @@ export function HomeView({
   const [handSize, setHandSize] = useState<HandSize>(7);
   const [joinCode, setJoinCode] = useState(pendingRoomCode ?? "");
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showBots) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowBots(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showBots]);
 
   const trimmedName = name.trim().slice(0, 16);
 
@@ -114,7 +123,7 @@ export function HomeView({
           </button>
 
           {(localError || error) && (
-            <div className="error-pill">{localError || error}</div>
+            <div className="error-pill" role="alert">{localError || error}</div>
           )}
         </form>
       </main>
@@ -163,7 +172,7 @@ export function HomeView({
         </button>
 
         {(localError || error) && (
-          <div className="error-pill">{localError || error}</div>
+          <div className="error-pill" role="alert">{localError || error}</div>
         )}
       </section>
 

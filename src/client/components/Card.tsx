@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 import type { Card as CardModel, CardColor } from "../../shared/engine";
 
 export const COLOR_HEX: Record<CardColor, string> = {
@@ -51,9 +51,14 @@ export function ColorShape({
 }
 
 /** Inline SVG icon for the center diamond matching refs/08-cards.png. */
-function renderCenterArt(card: CardModel) {
+function renderCenterArt(card: CardModel, clipId: string) {
   if (card.kind === "number") {
-    return <span className="cc-card-num">{card.number}</span>;
+    const needsBar = card.number === 6 || card.number === 9;
+    return (
+      <span className={`cc-card-num ${needsBar ? "cc-num-bar" : ""}`}>
+        {card.number}
+      </span>
+    );
   }
 
   if (card.kind === "skip") {
@@ -117,11 +122,10 @@ function renderCenterArt(card: CardModel) {
   if (card.kind === "wild") {
     return (
       <svg viewBox="0 0 64 64" className="cc-wild-svg" aria-hidden="true">
-        <rect x="2" y="2" width="60" height="60" rx="14" fill="#fff" opacity="0" />
-        <clipPath id="wildQuadClip">
+        <clipPath id={clipId}>
           <rect x="4" y="4" width="56" height="56" rx="13" />
         </clipPath>
-        <g clipPath="url(#wildQuadClip)">
+        <g clipPath={`url(#${clipId})`}>
           <rect x="4" y="4" width="28" height="28" fill="#f7b713" />
           <rect x="32" y="4" width="28" height="28" fill="#ef2e41" />
           <rect x="4" y="32" width="28" height="28" fill="#11a849" />
@@ -135,10 +139,10 @@ function renderCenterArt(card: CardModel) {
   return (
     <div className="cc-wild4-wrap">
       <svg viewBox="0 0 64 64" className="cc-wild-svg" aria-hidden="true">
-        <clipPath id="wild4QuadClip">
+        <clipPath id={clipId}>
           <rect x="3" y="3" width="58" height="58" rx="13" />
         </clipPath>
-        <g clipPath="url(#wild4QuadClip)">
+        <g clipPath={`url(#${clipId})`}>
           <rect x="3" y="3" width="29" height="29" fill="#f7b713" />
           <rect x="32" y="3" width="29" height="29" fill="#ef2e41" />
           <rect x="3" y="32" width="29" height="29" fill="#11a849" />
@@ -214,6 +218,7 @@ interface CardProps {
 }
 
 export function Card({ card, width = 82, className = "" }: CardProps) {
+  const clipId = useId();
   const height = Math.round(width * 1.44);
   const isWild = card.color === "wild";
   const style: CSSProperties = {
@@ -242,7 +247,7 @@ export function Card({ card, width = 82, className = "" }: CardProps) {
         </div>
 
         <div className={`cc-card-center ${isWild ? "wild-center" : ""}`}>
-          {renderCenterArt(card)}
+          {renderCenterArt(card, clipId)}
         </div>
 
         {!isWild && (

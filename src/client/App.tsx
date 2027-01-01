@@ -12,13 +12,18 @@ import { GameView } from "./components/GameView";
 import { HomeView } from "./components/HomeView";
 import { LobbyView } from "./components/LobbyView";
 
-function getRoomFromUrl(): string | null {
+function getRoomParam(): { code: string | null; invalid: boolean } {
   try {
     const params = new URLSearchParams(window.location.search);
-    const code = params.get("room")?.trim().toUpperCase();
-    return code && /^[A-Z2-9]{4,10}$/.test(code) ? code : null;
+    const raw = params.get("room");
+    if (!raw) return { code: null, invalid: false };
+    const code = raw.trim().toUpperCase();
+    if (/^[A-Z2-9]{4,10}$/.test(code)) {
+      return { code, invalid: false };
+    }
+    return { code: null, invalid: true };
   } catch {
-    return null;
+    return { code: null, invalid: false };
   }
 }
 
@@ -33,15 +38,17 @@ function setRoomInUrl(code: string | null) {
 }
 
 export function App() {
-  const [urlRoom, setUrlRoom] = useState<string | null>(() => getRoomFromUrl());
+  const initialParam = getRoomParam();
+  const [urlRoom, setUrlRoom] = useState<string | null>(initialParam.code);
   const [savedName, setSavedName] = useState<string>(() => getSavedName());
   const [activeRoom, setActiveRoom] = useState<string | null>(() => {
-    const r = getRoomFromUrl();
     const n = getSavedName();
-    return r && n ? r : null;
+    return initialParam.code && n ? initialParam.code : null;
   });
   const [busy, setBusy] = useState(false);
-  const [homeError, setHomeError] = useState<string | null>(null);
+  const [homeError, setHomeError] = useState<string | null>(
+    initialParam.invalid ? "That invite link looks invalid. Check the room code or create a new room." : null
+  );
 
   const { state, connected, error, reactions, send, serverOffset } =
     useRoomConnection(activeRoom, activeRoom ? savedName || "Player" : null);
@@ -49,10 +56,13 @@ export function App() {
   // Sync browser back/forward button
   useEffect(() => {
     const onPop = () => {
-      const r = getRoomFromUrl();
-      setUrlRoom(r);
-      if (!r) {
+      const p = getRoomParam();
+      setUrlRoom(p.code);
+      if (!p.code) {
         setActiveRoom(null);
+      }
+      if (p.invalid) {
+        setHomeError("That invite link looks invalid.");
       }
     };
     window.addEventListener("popstate", onPop);

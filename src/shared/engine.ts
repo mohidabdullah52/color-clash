@@ -748,7 +748,7 @@ export function passTurn(state: GameState, playerId: string): EngineResult {
   const next = cloneState(state);
   const events: GameEvent[] = [];
 
-  if (next.bonusCardId) {
+  if (next.bonusCardId && !next.autoEndPending) {
     events.push({ type: "bonus_kept", playerId });
   } else {
     events.push({ type: "turn_passed", playerId });
@@ -833,7 +833,12 @@ export function callUno(state: GameState, playerId: string): EngineResult {
   const player = state.players[playerId];
   if (!player || player.finished) return { ok: false, error: "Player is not active." };
 
-  const canPreCall = getCurrentPlayerId(state) === playerId && player.hand.length === 2;
+  const canPreCall =
+    getCurrentPlayerId(state) === playerId &&
+    player.hand.length === 2 &&
+    !state.autoEndPending &&
+    !state.awaitingColorChoice &&
+    getPlayableCardIds(state, playerId).length > 0;
   const canPostCall = player.hand.length === 1 && state.unoVulnerablePlayerId === playerId;
   const alreadySafe = player.hand.length === 1 && player.unoCalled;
 

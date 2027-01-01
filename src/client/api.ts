@@ -219,7 +219,7 @@ export function useRoomConnection(
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         clearHeartbeat();
         if (wsRef.current === ws) {
           wsRef.current = null;
@@ -227,6 +227,10 @@ export function useRoomConnection(
           return;
         }
         setConnected(false);
+        if (ev.code === 4004) {
+          setError("Room not found or expired.");
+          return;
+        }
         if (!closedByUserRef.current) {
           const delay = Math.min(3500, 300 * Math.pow(1.6, attemptRef.current++));
           reconnectTimerRef.current = window.setTimeout(connect, delay);

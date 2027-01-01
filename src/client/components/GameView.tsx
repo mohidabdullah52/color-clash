@@ -21,6 +21,12 @@ interface GameViewProps {
   onLeave: () => void;
 }
 
+function formatSeatName(seat: { name: string; isBot: boolean }): string {
+  return seat.isBot && !seat.name.toLowerCase().includes("bot")
+    ? `${seat.name} bot`
+    : seat.name;
+}
+
 function useViewport() {
   const [vp, setVp] = useState(() => ({
     w: typeof window !== "undefined" ? window.innerWidth : 390,
@@ -54,134 +60,90 @@ function SoundIcon({ muted }: { muted: boolean }) {
 function DirectionArrows({
   direction,
   spinKey,
-  size,
+  width,
 }: {
   direction: 1 | -1;
   spinKey: number;
-  size: number;
+  width: number;
 }) {
   return (
     <svg
       key={spinKey}
-      viewBox="0 0 260 200"
-      width={size}
-      height={Math.round(size * 0.77)}
+      viewBox="0 0 280 180"
+      width={width}
+      height={Math.round(width * 0.64)}
       className={`direction-arrows ${direction === -1 ? "ccw" : "cw"} ${spinKey > 0 ? "spin-once" : ""}`}
       aria-hidden="true"
     >
-      {/* Left curved arrow sweeping upward widely around piles */}
       <path
-        d="M42 168 C 2 118, 4 54, 58 20"
+        d="M42 152 C 4 110, 8 52, 60 22"
         fill="none"
         stroke="#e7aa1d"
-        strokeWidth="9.5"
+        strokeWidth="9"
         strokeLinecap="round"
-        opacity="0.92"
+        opacity="0.9"
       />
-      <polygon points="72,11 45,14 59,36" fill="#f7be22" />
+      <polygon points="73,14 47,16 60,36" fill="#f7be22" />
 
-      {/* Right curved arrow sweeping downward widely around piles */}
       <path
-        d="M218 32 C 258 82, 256 146, 202 180"
+        d="M238 28 C 276 70, 272 128, 220 158"
         fill="none"
         stroke="#e7aa1d"
-        strokeWidth="9.5"
+        strokeWidth="9"
         strokeLinecap="round"
-        opacity="0.92"
+        opacity="0.9"
       />
-      <polygon points="188,189 215,186 201,164" fill="#f7be22" />
+      <polygon points="207,166 233,164 220,144" fill="#f7be22" />
     </svg>
   );
 }
 
-/** Position each opponent cleanly around the oval table (no overlap at 360x640, 390x844, 1280x720). */
-function getSeatPositions(count: number, isDesktop: boolean): Array<{ left: string; top: string }> {
-  if (count <= 0) return [];
-  if (isDesktop) {
-    switch (count) {
-      case 1:
-        return [{ left: "50%", top: "14%" }];
-      case 2:
-        return [
-          { left: "26%", top: "18%" },
-          { left: "74%", top: "18%" },
-        ];
-      case 3:
-        return [
-          { left: "16%", top: "30%" },
-          { left: "50%", top: "14%" },
-          { left: "84%", top: "30%" },
-        ];
-      case 4:
-        return [
-          { left: "14%", top: "48%" },
-          { left: "30%", top: "16%" },
-          { left: "70%", top: "16%" },
-          { left: "86%", top: "48%" },
-        ];
-      case 5:
-        return [
-          { left: "14%", top: "50%" },
-          { left: "22%", top: "20%" },
-          { left: "50%", top: "13%" },
-          { left: "78%", top: "20%" },
-          { left: "86%", top: "50%" },
-        ];
-      default: // 6 opponents (7 total players) — matches refs/07-table-laptop.png
-        return [
-          { left: "13%", top: "62%" },
-          { left: "19%", top: "28%" },
-          { left: "37%", top: "14%" },
-          { left: "63%", top: "14%" },
-          { left: "81%", top: "28%" },
-          { left: "87%", top: "62%" },
-        ];
-    }
-  }
-
-  // Phone portrait (360x640, 390x844) — clean upper arc with zero pile overlap
+/** Desktop oval coordinates tuned so opponents NEVER hit header, piles, arrows, or hand. */
+function getDesktopSeatPositions(count: number, shortLaptop: boolean): Array<{ left: string; top: string }> {
+  const topY = shortLaptop ? "11%" : "12%";
+  const midY = shortLaptop ? "26%" : "28%";
+  const lowY = shortLaptop ? "56%" : "58%";
   switch (count) {
     case 1:
-      return [{ left: "50%", top: "10%" }];
+      return [{ left: "50%", top: topY }];
     case 2:
       return [
-        { left: "24%", top: "15%" },
-        { left: "76%", top: "15%" },
+        { left: "26%", top: "17%" },
+        { left: "74%", top: "17%" },
       ];
-    case 3: // matches refs/03-table-phone.png
+    case 3:
       return [
-        { left: "16%", top: "23%" },
-        { left: "50%", top: "8%" },
-        { left: "84%", top: "23%" },
+        { left: "16%", top: "30%" },
+        { left: "50%", top: topY },
+        { left: "84%", top: "30%" },
       ];
     case 4:
       return [
-        { left: "15%", top: "26%" },
-        { left: "34%", top: "8%" },
-        { left: "66%", top: "8%" },
-        { left: "85%", top: "26%" },
+        { left: "13%", top: "48%" },
+        { left: "28%", top: "16%" },
+        { left: "72%", top: "16%" },
+        { left: "87%", top: "48%" },
       ];
     case 5:
       return [
-        { left: "13%", top: "28%" },
-        { left: "25%", top: "11%" },
-        { left: "50%", top: "6%" },
-        { left: "75%", top: "11%" },
-        { left: "87%", top: "28%" },
+        { left: "13%", top: "50%" },
+        { left: "21%", top: "20%" },
+        { left: "50%", top: topY },
+        { left: "79%", top: "20%" },
+        { left: "87%", top: "50%" },
       ];
-    default: // 6 opponents on phone (clean staggered rim above center piles)
+    default: // 6 opponents (7 total players) — matches refs/07-table-laptop.png
       return [
-        { left: "12%", top: "48%" },
-        { left: "15%", top: "22%" },
-        { left: "38%", top: "7%" },
-        { left: "62%", top: "7%" },
-        { left: "85%", top: "22%" },
-        { left: "88%", top: "48%" },
+        { left: "11%", top: lowY },
+        { left: "17%", top: midY },
+        { left: shortLaptop ? "29%" : "32%", top: topY },
+        { left: shortLaptop ? "71%" : "68%", top: topY },
+        { left: "83%", top: midY },
+        { left: "89%", top: lowY },
       ];
   }
 }
 
-/** Avatar component with mini fanned card backs + count badge + draining green turn ring. */
 function OpponentSeat({
   seat,
   isActive,
@@ -192,7 +154,7 @@ function OpponentSeat({
 }: {
   seat: RoomSeatView;
   isActive: boolean;
-  timerProgress: number; // 0..1 remaining
+  timerProgress: number;
   canCatch: boolean;
   onCatch: () => void;
   compact: boolean;
@@ -201,6 +163,7 @@ function OpponentSeat({
   const ringR = 27;
   const circumference = 2 * Math.PI * ringR;
   const dashOffset = circumference * (1 - Math.max(0, Math.min(1, timerProgress)));
+  const displayName = formatSeatName(seat);
 
   return (
     <div
@@ -227,16 +190,14 @@ function OpponentSeat({
           </svg>
         )}
 
-        <div className="opp-avatar" aria-label={`${seat.name}, ${seat.cardCount} cards`}>
+        <div className="opp-avatar" aria-label={`${displayName}, ${seat.cardCount} cards`}>
           <span>{seat.name.charAt(0).toUpperCase()}</span>
         </div>
 
-        {/* Red count badge (or green finish rank) */}
         <div className={`opp-count-badge ${seat.finished ? "done" : ""}`}>
           {seat.finished ? `#${seat.finishPlace}` : seat.cardCount}
         </div>
 
-        {/* Fanned mini card backs tucked under avatar */}
         {!seat.finished && miniCount > 0 && (
           <div className="opp-mini-fan" aria-hidden="true">
             {Array.from({ length: miniCount }, (_, i) => {
@@ -246,7 +207,7 @@ function OpponentSeat({
                   key={i}
                   className="opp-mini-card"
                   style={{
-                    transform: `translateX(${offset * 7}px) rotate(${offset * 12}deg)`,
+                    transform: `translateX(${offset * 6.5}px) rotate(${offset * 12}deg)`,
                     zIndex: i + 1,
                   }}
                 >
@@ -258,11 +219,8 @@ function OpponentSeat({
         )}
       </div>
 
-      <div className="opp-name-pill">
-        <span>
-          {seat.name}
-          {seat.isBot && !seat.name.toLowerCase().includes("bot") ? " bot" : ""}
-        </span>
+      <div className="opp-name-pill" title={displayName}>
+        <span className="opp-name-text">{displayName}</span>
         {seat.botTakeover && <span className="opp-tag">Auto</span>}
         {!seat.connected && !seat.isBot && !seat.botTakeover && (
           <span className="opp-tag off">Off</span>
@@ -292,7 +250,9 @@ export function GameView({
   const game = room.game;
   const vp = useViewport();
   const isDesktop = vp.w >= 900;
-  const isTinyPhone = vp.w <= 375 && vp.h <= 680;
+  const isShortLaptop = isDesktop && vp.h <= 680;
+  const isTinyPhone = !isDesktop && (vp.w <= 345 || vp.h <= 600);
+  const isShortPhone = !isDesktop && vp.h <= 680;
 
   const [pendingWildCard, setPendingWildCard] = useState<CardModel | null>(null);
   const [showEmoji, setShowEmoji] = useState(false);
@@ -300,35 +260,52 @@ export function GameView({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
 
-  // Animation states (short < 400ms, never block input)
   const [dealAnim, setDealAnim] = useState(true);
   const [spinKey, setSpinKey] = useState(0);
   const [skipStampKey, setSkipStampKey] = useState(0);
   const [showSkipStamp, setShowSkipStamp] = useState(false);
-  const [drawFlyKey, setDrawFlyKey] = useState(0);
   const [stackPopKey, setStackPopKey] = useState(0);
+  const [newCardIds, setNewCardIds] = useState<Set<string>>(() => new Set());
 
   const prevTurnRef = useRef<string | null>(null);
   const prevTopIdRef = useRef<string | null>(null);
   const prevPhaseRef = useRef<string | null>(null);
   const prevDirRef = useRef<1 | -1 | null>(null);
   const prevDrawCountRef = useRef<number>(0);
-  const prevHandLenRef = useRef<number>(0);
+  const prevHandIdsRef = useRef<Set<string> | null>(null);
   const prevRxCountRef = useRef(0);
+  const emojiWrapRef = useRef<HTMLDivElement | null>(null);
 
-  // Clear initial deal animation after 380ms
   useEffect(() => {
     const id = window.setTimeout(() => setDealAnim(false), 380);
     return () => window.clearTimeout(id);
   }, []);
 
-  // Tick timer smoothly every 100ms for draining ring
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 100);
     return () => window.clearInterval(id);
   }, []);
 
-  // Sound + animation cues on state transitions
+  // Dismiss emoji popover on click-outside or Escape
+  useEffect(() => {
+    if (!showEmoji) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (emojiWrapRef.current && !emojiWrapRef.current.contains(e.target as Node)) {
+        setShowEmoji(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowEmoji(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [showEmoji]);
+
+  // Sound + animation cues (animate ONLY newly drawn cards — no whole-hand flicker!)
   useEffect(() => {
     if (!game) return;
 
@@ -358,11 +335,24 @@ export function GameView({
     }
     prevDrawCountRef.current = game.pendingDraw;
 
-    if (prevHandLenRef.current > 0 && game.myHand.length > prevHandLenRef.current) {
-      setDrawFlyKey((k) => k + 1);
+    const currentIds = new Set(game.myHand.map((c) => c.id));
+    if (prevHandIdsRef.current) {
+      const added = new Set<string>();
+      for (const id of currentIds) {
+        if (!prevHandIdsRef.current.has(id)) added.add(id);
+      }
+      if (added.size > 0) {
+        setNewCardIds(added);
+        const clearId = window.setTimeout(() => setNewCardIds(new Set()), 360);
+        prevHandIdsRef.current = currentIds;
+        return () => window.clearTimeout(clearId);
+      }
     }
-    prevHandLenRef.current = game.myHand.length;
+    prevHandIdsRef.current = currentIds;
+  }, [game?.topCard.id, game?.direction, game?.pendingDraw, game?.myHand]);
 
+  useEffect(() => {
+    if (!game) return;
     const myTurn =
       game.phase === "playing" &&
       game.currentPlayerId === room.you.id &&
@@ -376,7 +366,7 @@ export function GameView({
       sfx.win();
     }
     prevPhaseRef.current = game.phase;
-  }, [game, room.you.id, room.you.isSpectator]);
+  }, [game?.phase, game?.turnNumber, game?.currentPlayerId, room.you.id, room.you.isSpectator]);
 
   useEffect(() => {
     if (reactions.length > prevRxCountRef.current) {
@@ -414,29 +404,67 @@ export function GameView({
     return [...order.slice(myIdx + 1), ...order.slice(0, myIdx)];
   })();
 
-  const seatPositions = getSeatPositions(orderedSeats.length, isDesktop);
+  const desktopPositions = getDesktopSeatPositions(orderedSeats.length, isShortLaptop);
   const msLeft = game.turnDeadline
     ? Math.max(0, game.turnDeadline - (nowMs + serverOffset))
     : null;
   const secondsLeft = msLeft !== null ? Math.ceil(msLeft / 1000) : null;
   const timerProgress = msLeft !== null ? Math.max(0, Math.min(1, msLeft / 30_000)) : 1;
 
-  // Responsive card dimensions matching refs
-  const pileCardW = isDesktop ? 106 : isTinyPhone ? 74 : 84;
-  const arrowSize = isDesktop ? 390 : isTinyPhone ? 270 : 318;
+  // Carefully scaled pile & arrow sizes for every viewport
+  const hasTwoPhoneRows = !isDesktop && orderedSeats.length >= 4;
+  const pileCardW = isDesktop
+    ? isShortLaptop
+      ? 84
+      : 98
+    : isTinyPhone
+      ? 54
+      : isShortPhone
+        ? hasTwoPhoneRows
+          ? 64
+          : 70
+        : 82;
+  const arrowWidth = isDesktop
+    ? isShortLaptop
+      ? 280
+      : 320
+    : isTinyPhone
+      ? 182
+      : isShortPhone
+        ? hasTwoPhoneRows
+          ? 188
+          : 236
+        : 278;
+
   const handCount = game.myHand.length;
   const useScrollHand = handCount > 10;
+
+  // Dynamically clamp fanned card width & overlap so 1..10 cards ALWAYS stay inside viewport!
   const handCardW = isDesktop
     ? useScrollHand
-      ? 80
-      : 94
-    : isTinyPhone
-      ? useScrollHand
-        ? 66
-        : 72
-      : useScrollHand
-        ? 72
-        : 78;
+      ? 78
+      : isShortLaptop
+        ? 76
+        : 90
+    : useScrollHand
+      ? isTinyPhone
+        ? 58
+        : 66
+      : isTinyPhone
+        ? 56
+        : isShortPhone
+          ? 62
+          : 72;
+
+  const fanAvailW = isDesktop ? Math.min(vp.w - 300, 860) : vp.w - 28;
+  const fanStep =
+    handCount > 1
+      ? Math.max(
+          isTinyPhone ? 21 : 24,
+          Math.min(handCardW - 10, Math.floor((fanAvailW - handCardW - 16) / (handCount - 1)))
+        )
+      : handCardW;
+  const fanOverlap = fanStep - handCardW;
 
   const canCallUno =
     game.phase === "playing" &&
@@ -444,7 +472,7 @@ export function GameView({
     mySeat &&
     !mySeat.finished &&
     !mySeat.unoCalled &&
-    ((isMyTurn && handCount === 2) ||
+    ((isMyTurn && handCount === 2 && !game.autoEndPending && game.playableCardIds.length > 0) ||
       (handCount === 1 && game.unoVulnerablePlayerId === room.you.id));
 
   const canVoluntaryDraw =
@@ -502,15 +530,60 @@ export function GameView({
     }
   };
 
-  const stackScale = Math.min(1.25, 1 + Math.max(0, game.pendingDraw - 2) * 0.035);
+  const stackScale = Math.min(1.16, 1 + Math.max(0, game.pendingDraw - 2) * 0.02);
   const stackCardType = game.pendingDrawType === "wild4" ? "+4" : "+2";
+
+  const renderEmojiControl = (alignRight = false) => (
+    <div className="emoji-anchor" ref={emojiWrapRef}>
+      <button
+        type="button"
+        className="chunky-btn chunky-gold emoji-square"
+        onClick={() => setShowEmoji((v) => !v)}
+        aria-label="Send reaction"
+        aria-expanded={showEmoji}
+      >
+        😄
+      </button>
+      {showEmoji && (
+        <div
+          className={`emoji-popover ${alignRight ? "right" : "mobile-grid"}`}
+          role="menu"
+        >
+          {ALLOWED_EMOJIS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              className="emoji-item"
+              onClick={() => {
+                send({ type: "reaction", emoji });
+                setShowEmoji(false);
+              }}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  // Split phone opponents into clean flex rows so they NEVER collide with header, piles, or each other!
+  const phoneOppCompact = orderedSeats.length >= 4 || isTinyPhone || isShortPhone;
+  const phoneRows: RoomSeatView[][] = (() => {
+    const n = orderedSeats.length;
+    if (n <= 3) return [orderedSeats];
+    if (n === 4) return [orderedSeats.slice(1, 3), [orderedSeats[0], orderedSeats[3]]];
+    if (n === 5) return [orderedSeats.slice(1, 4), [orderedSeats[0], orderedSeats[4]]];
+    // 6 opponents: 2 rows of 3 -> always crisp & balanced
+    return [orderedSeats.slice(1, 4), [orderedSeats[0], orderedSeats[4], orderedSeats[5]]];
+  })();
 
   return (
     <div
-      className={`game-screen ${isDesktop ? "is-desktop" : "is-phone"}`}
+      className={`game-screen ${isDesktop ? "is-desktop" : "is-phone"} ${isShortLaptop ? "is-short-laptop" : ""} ${isTinyPhone ? "is-tiny-phone" : ""}`}
       data-color={game.currentColor}
     >
-      {/* Top chrome HUD matching refs/03-table-phone.png & 07-table-laptop.png */}
+      {/* Top chrome HUD */}
       <header className="top-chrome game-chrome">
         <div className="top-chrome-left">
           <button
@@ -524,6 +597,11 @@ export function GameView({
           {secondsLeft !== null && game.phase === "playing" && (
             <div className={`hud-pill timer-hud ${secondsLeft <= 7 ? "urgent" : ""}`}>
               <span aria-hidden="true">⏱</span> {secondsLeft}s
+            </div>
+          )}
+          {room.spectators.length > 0 && (
+            <div className="hud-pill spec-hud" title="Spectators watching">
+              <span aria-hidden="true">👀</span> {room.spectators.length}
             </div>
           )}
         </div>
@@ -554,53 +632,86 @@ export function GameView({
         </div>
       )}
 
-      {/* Oval table stage with opponents arranged around the rim */}
       <main className="table-stage">
         <div className="oval-table-ring" aria-hidden="true" />
 
-        {/* Opponents around the oval */}
-        <div className="opponents-oval" aria-label="Opponents">
-          {orderedSeats.map((seat, idx) => {
-            const pos = seatPositions[idx] ?? { left: "50%", top: "14%" };
-            const seatActive =
-              game.phase === "playing" && game.currentPlayerId === seat.id;
-            const seatCatchable =
-              game.phase === "playing" &&
-              !room.you.isSpectator &&
-              game.unoVulnerablePlayerId === seat.id &&
-              seat.id !== room.you.id;
-            return (
+        {/* Desktop: absolute oval arc around table. Phone: flow-based non-overlapping arch! */}
+        {isDesktop ? (
+          <div className="opponents-oval" aria-label="Opponents">
+            {orderedSeats.map((seat, idx) => {
+              const pos = desktopPositions[idx] ?? { left: "50%", top: "13%" };
+              const seatActive =
+                game.phase === "playing" && game.currentPlayerId === seat.id;
+              const seatCatchable =
+                game.phase === "playing" &&
+                !room.you.isSpectator &&
+                game.unoVulnerablePlayerId === seat.id &&
+                seat.id !== room.you.id;
+              return (
+                <div
+                  key={seat.id}
+                  className="opp-anchor"
+                  style={{ left: pos.left, top: pos.top }}
+                >
+                  <OpponentSeat
+                    seat={seat}
+                    isActive={seatActive}
+                    timerProgress={seatActive ? timerProgress : 1}
+                    canCatch={seatCatchable}
+                    onCatch={() => {
+                      sfx.catchUno();
+                      send({ type: "catch_uno" });
+                    }}
+                    compact={isShortLaptop}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="opponents-phone-band" aria-label="Opponents">
+            {phoneRows.map((row, rIdx) => (
               <div
-                key={seat.id}
-                className="opp-anchor"
-                style={{ left: pos.left, top: pos.top }}
+                key={`row-${rIdx}`}
+                className={`opp-phone-row ${row.length === 3 && phoneRows.length === 1 ? "is-arch-3" : ""}`}
               >
-                <OpponentSeat
-                  seat={seat}
-                  isActive={seatActive}
-                  timerProgress={seatActive ? timerProgress : 1}
-                  canCatch={seatCatchable}
-                  onCatch={() => {
-                    sfx.catchUno();
-                    send({ type: "catch_uno" });
-                  }}
-                  compact={!isDesktop && orderedSeats.length >= 5}
-                />
+                {row.map((seat) => {
+                  const seatActive =
+                    game.phase === "playing" && game.currentPlayerId === seat.id;
+                  const seatCatchable =
+                    game.phase === "playing" &&
+                    !room.you.isSpectator &&
+                    game.unoVulnerablePlayerId === seat.id &&
+                    seat.id !== room.you.id;
+                  return (
+                    <OpponentSeat
+                      key={seat.id}
+                      seat={seat}
+                      isActive={seatActive}
+                      timerProgress={seatActive ? timerProgress : 1}
+                      canCatch={seatCatchable}
+                      onCatch={() => {
+                        sfx.catchUno();
+                        send({ type: "catch_uno" });
+                      }}
+                      compact={phoneOppCompact}
+                    />
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )}
 
-        {/* Center piles + direction arrows + color pill */}
+        {/* Center piles + direction arrows + color pill + turn/stack banner */}
         <div className="center-cluster">
           <div className="piles-stage">
             <DirectionArrows
               direction={game.direction}
               spinKey={spinKey}
-              size={arrowSize}
+              width={arrowWidth}
             />
 
-            {/* Draw Pile */}
             <button
               type="button"
               className={`center-draw-btn ${canVoluntaryDraw ? "can-draw" : ""}`}
@@ -626,7 +737,6 @@ export function GameView({
               <span className="deck-count-tag">{game.drawPileCount}</span>
             </button>
 
-            {/* Discard Pile */}
             <div className="center-discard-wrap">
               <div className="discard-under under-2" aria-hidden="true" />
               <div className="discard-under under-1" aria-hidden="true" />
@@ -634,7 +744,6 @@ export function GameView({
                 <Card card={game.topCard} width={pileCardW} />
               </div>
 
-              {/* Popping +N stack counter (refs/04-draw-stack.png) */}
               {game.pendingDraw > 0 && (
                 <div
                   key={`${stackPopKey}-${game.pendingDraw}`}
@@ -646,7 +755,6 @@ export function GameView({
                 </div>
               )}
 
-              {/* Skip stamp animation */}
               {showSkipStamp && (
                 <div key={skipStampKey} className="skip-stamp" aria-hidden="true">
                   SKIP!
@@ -655,19 +763,17 @@ export function GameView({
             </div>
           </div>
 
-          {/* Current color indicator pill */}
           {game.pendingDraw === 0 && (
             <div
               className="color-status-pill"
               data-color={game.currentColor}
               aria-label={`Current color: ${COLOR_NAME[game.currentColor]}`}
             >
-              <ColorShape color={game.currentColor} size="15px" />
+              <ColorShape color={game.currentColor} size="14px" />
               <span>{COLOR_NAME[game.currentColor].toUpperCase()}</span>
             </div>
           )}
 
-          {/* Turn / stack prompt text */}
           <div
             className={`table-banner ${
               game.pendingDraw > 0 && isMyTurn
@@ -687,11 +793,11 @@ export function GameView({
                     : game.autoEndPending
                       ? "ENDING TURN..."
                       : "YOUR TURN!"
-                : `${currentSeat?.name ?? "..."}'s turn`}
+                : `${currentSeat ? formatSeatName(currentSeat) : "..."}'s turn`}
           </div>
         </div>
 
-        {/* Phone / Draw-stack action buttons */}
+        {/* Phone action rail */}
         {!isDesktop && (
           <div className="phone-action-rail">
             {canTakePenalty ? (
@@ -714,33 +820,7 @@ export function GameView({
                 >
                   {game.bonusCardId ? "KEEP BONUS" : "END TURN"}
                 </button>
-                <div className="emoji-anchor">
-                  <button
-                    type="button"
-                    className="chunky-btn chunky-gold emoji-square"
-                    onClick={() => setShowEmoji((v) => !v)}
-                    aria-label="Send reaction"
-                  >
-                    😄
-                  </button>
-                  {showEmoji && (
-                    <div className="emoji-popover" role="menu">
-                      {ALLOWED_EMOJIS.map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          className="emoji-item"
-                          onClick={() => {
-                            send({ type: "reaction", emoji });
-                            setShowEmoji(false);
-                          }}
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                {renderEmojiControl(false)}
                 {canCallUno && (
                   <button
                     type="button"
@@ -767,35 +847,7 @@ export function GameView({
                 >
                   DRAW
                 </button>
-
-                <div className="emoji-anchor">
-                  <button
-                    type="button"
-                    className="chunky-btn chunky-gold emoji-square"
-                    onClick={() => setShowEmoji((v) => !v)}
-                    aria-label="Send reaction"
-                  >
-                    😄
-                  </button>
-                  {showEmoji && (
-                    <div className="emoji-popover" role="menu">
-                      {ALLOWED_EMOJIS.map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          className="emoji-item"
-                          onClick={() => {
-                            send({ type: "reaction", emoji });
-                            setShowEmoji(false);
-                          }}
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
+                {renderEmojiControl(false)}
                 {canCallUno && (
                   <button
                     type="button"
@@ -814,9 +866,8 @@ export function GameView({
         )}
       </main>
 
-      {/* Bottom Hand Dock (fanned arc <= 10 cards, horizontal scroll > 10 cards) */}
+      {/* Bottom Hand Dock */}
       <footer className={`hand-area ${useScrollHand ? "is-scroll" : "is-fan"}`}>
-        {/* Desktop left button beside hand (refs/07-table-laptop.png) */}
         {isDesktop && !room.you.isSpectator && !mySeat?.finished && (
           <div className="desktop-side-action left">
             {canTakePenalty ? (
@@ -854,7 +905,6 @@ export function GameView({
           </div>
         )}
 
-        {/* Hand cards */}
         {room.you.isSpectator ? (
           <div className="hand-status-note">
             Spectating — you&apos;ll join automatically next game!
@@ -868,6 +918,7 @@ export function GameView({
             {game.myHand.map((card, idx) => {
               const isPlayable = isMyTurn && playableSet.has(card.id);
               const isBonus = game.bonusCardId === card.id;
+              const isNew = newCardIds.has(card.id);
               return (
                 <button
                   key={card.id}
@@ -877,7 +928,7 @@ export function GameView({
                     "scroll-slot",
                     isPlayable ? "is-playable" : isMyTurn ? "is-dim" : "",
                     isBonus ? "is-bonus" : "",
-                    dealAnim ? "deal-in" : "",
+                    dealAnim ? "deal-in" : isNew ? "draw-in" : "",
                   ].join(" ")}
                   style={{
                     zIndex: isPlayable ? 30 + idx : idx + 1,
@@ -895,24 +946,20 @@ export function GameView({
         ) : (
           <div
             className="hand-fan-track"
-            key={`fan-${drawFlyKey > 0 ? "draw" : "base"}`}
             aria-label={`Your hand (${handCount} cards)`}
           >
             {game.myHand.map((card, idx) => {
               const isPlayable = isMyTurn && playableSet.has(card.id);
               const isBonus = game.bonusCardId === card.id;
+              const isNew = newCardIds.has(card.id);
               const center = (handCount - 1) / 2;
               const offset = idx - center;
-              const maxAngle = handCount <= 4 ? 10 : isDesktop ? 22 : 18;
+              const maxAngle = isDesktop ? (handCount <= 4 ? 8 : 16) : handCount <= 4 ? 7 : 11;
               const angle = handCount > 1 ? (offset / Math.max(center, 1)) * maxAngle : 0;
-              const arcDrop = Math.pow(Math.abs(offset), 1.65) * (isDesktop ? 5 : 4.2);
-              const lift = isPlayable ? (isDesktop ? -26 : -22) : 0;
-              const overlap =
-                handCount <= 4
-                  ? -8
-                  : isDesktop
-                    ? -22
-                    : Math.min(-18, -Math.round((handCount - 3) * 6.5));
+              const arcDrop =
+                Math.pow(Math.abs(offset), 1.5) *
+                (isDesktop ? (isShortLaptop ? 2.1 : 3) : isTinyPhone ? 1.4 : 2.1);
+              const lift = isPlayable ? (isDesktop ? -20 : isTinyPhone ? -12 : -16) : 0;
 
               return (
                 <button
@@ -923,13 +970,13 @@ export function GameView({
                     "fan-slot",
                     isPlayable ? "is-playable" : isMyTurn ? "is-dim" : "",
                     isBonus ? "is-bonus" : "",
-                    dealAnim ? "deal-in" : "",
+                    dealAnim ? "deal-in" : isNew ? "draw-in" : "",
                   ].join(" ")}
                   style={{
-                    marginLeft: idx === 0 ? 0 : `${overlap}px`,
+                    marginLeft: idx === 0 ? 0 : `${fanOverlap}px`,
                     zIndex: isPlayable ? 25 + idx : idx + 1,
                     transform: `translateY(${arcDrop + lift}px) rotate(${angle}deg)`,
-                    animationDelay: dealAnim ? `${idx * 28}ms` : undefined,
+                    animationDelay: dealAnim ? `${idx * 24}ms` : undefined,
                   }}
                   disabled={!isPlayable}
                   onClick={() => handleCardClick(card)}
@@ -942,7 +989,6 @@ export function GameView({
           </div>
         )}
 
-        {/* Desktop right buttons beside hand */}
         {isDesktop && !room.you.isSpectator && !mySeat?.finished && (
           <div className="desktop-side-action right">
             {canCallUno && (
@@ -957,33 +1003,7 @@ export function GameView({
                 UNO!
               </button>
             )}
-            <div className="emoji-anchor">
-              <button
-                type="button"
-                className="chunky-btn chunky-gold emoji-square"
-                onClick={() => setShowEmoji((v) => !v)}
-                aria-label="Send reaction"
-              >
-                😄
-              </button>
-              {showEmoji && (
-                <div className="emoji-popover right" role="menu">
-                  {ALLOWED_EMOJIS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      className="emoji-item"
-                      onClick={() => {
-                        send({ type: "reaction", emoji });
-                        setShowEmoji(false);
-                      }}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {renderEmojiControl(true)}
           </div>
         )}
       </footer>
@@ -1016,7 +1036,8 @@ export function GameView({
         <ResultsModal
           room={room}
           onRematch={() => send({ type: "rematch" })}
-          onLobby={onLeave}
+          onLobby={() => send({ type: "return_to_lobby" })}
+          onLeave={onLeave}
         />
       )}
     </div>

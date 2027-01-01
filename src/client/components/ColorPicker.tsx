@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { CardColor } from "../../shared/engine";
 import { ColorShape } from "./Card";
 
@@ -19,6 +20,15 @@ export function ColorPicker({
   onPick,
   onCancel,
 }: ColorPickerProps) {
+  useEffect(() => {
+    if (!onCancel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
   return (
     <div
       className="modal-backdrop color-picker-backdrop"
@@ -30,10 +40,11 @@ export function ColorPicker({
       <div className="color-picker-wrap" onClick={(e) => e.stopPropagation()}>
         <h2 className="color-picker-title">{title}</h2>
         <div className="color-grid">
-          {GRID_ORDER.map(({ color, label }) => (
+          {GRID_ORDER.map(({ color, label }, idx) => (
             <button
               key={color}
               type="button"
+              autoFocus={idx === 0}
               className={`color-choice-btn ${color}`}
               onClick={() => onPick(color)}
             >

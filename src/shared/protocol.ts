@@ -99,6 +99,7 @@ export type ClientMessage =
   | { type: "remove_bot"; botId: string }
   | { type: "start_game" }
   | { type: "rematch" }
+  | { type: "return_to_lobby" }
   | { type: "play_card"; cardId: string; chosenColor?: CardColor }
   | { type: "choose_color"; color: CardColor }
   | { type: "draw_card" }

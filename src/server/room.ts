@@ -19,7 +19,6 @@ import {
 import {
   ALLOWED_EMOJIS,
   ClientGameView,
-  ClientMessage,
   RoomSeatView,
   RoomStateView,
   ScoreEntry,
@@ -36,6 +35,12 @@ import {
 } from "./timerLogic";
 
 const MAX_SEATS = 7;
+const MAX_SPECTATORS = 12;
+const MAX_TOKEN_LEN = 128;
+const REACTION_WINDOW_MS = 5_000;
+const REACTION_MAX_IN_WINDOW = 4;
+const MSG_WINDOW_MS = 3_000;
+const MSG_MAX_IN_WINDOW = 25;
 
 const BOT_NAMES = [
   "Spark",
@@ -85,6 +90,21 @@ interface StoredRoom {
 
 interface SocketAttachment {
   memberId: string | null;
+  roomCode?: string;
+  rxTimestamps?: number[];
+  msgTimestamps?: number[];
+}
+
+function allowRate(
+  timestamps: number[] | undefined,
+  now: number,
+  windowMs: number,
+  max: number
+): { ok: boolean; next: number[] } {
+  const fresh = (timestamps ?? []).filter((t) => now - t < windowMs);
+  if (fresh.length >= max) return { ok: false, next: fresh };
+  fresh.push(now);
+  return { ok: true, next: fresh };
 }
 
 function sanitizeName(raw: string): string {
@@ -517,10 +537,21 @@ export class GameRoom extends DurableObject<Env> {
     }
 
     if (url.pathname === "/ws") {
+      // Never allow creating phantom "LOCAL" rooms via WS to an uninitialized code
+      this.loadRoom();
+      if (!this.room) {
+        return new Response("Room not found", { status: 404 });
+      }
+      const codeParam = url.searchParams.get("code")?.toUpperCase();
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({ memberId: null } satisfies SocketAttachment);
+      server.serializeAttachment({
+        memberId: null,
+        roomCode: codeParam || this.room.code,
+        rxTimestamps: [],
+        msgTimestamps: [],
+      } satisfies SocketAttachment);
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -529,22 +560,40 @@ export class GameRoom extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, message: ArrayBuffer | string): Promise<void> {
     const raw = typeof message === "string" ? message : new TextDecoder().decode(message);
-    let data: ClientMessage;
+    if (raw.length > 4096) {
+      this.sendError(ws, "Message too large.");
+      return;
+    }
+
+    let parsed: unknown;
     try {
-      data = JSON.parse(raw) as ClientMessage;
+      parsed = JSON.parse(raw);
     } catch {
       this.sendError(ws, "Invalid message format.");
       return;
     }
 
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      this.sendError(ws, "Invalid message payload.");
+      return;
+    }
+
+    const data = parsed as Record<string, unknown> & { type?: unknown };
+    if (typeof data.type !== "string") {
+      this.sendError(ws, "Missing message type.");
+      return;
+    }
+
+    const nowMsg = Date.now();
+    const att = (ws.deserializeAttachment() as SocketAttachment | null) ?? { memberId: null };
+
+    // Allow ping without consuming game rate-limit budget (still light)
     if (data.type === "ping") {
       this.loadRoom();
       const room = this.room;
-      const now = Date.now();
       let resync = false;
       if (room && (room.status === "playing" || room.hostId)) {
-        // Heal overdue timers / host grace transfer on heartbeat in case an alarm was delayed
-        const adv = advanceRoomTimers(room, now, {
+        const adv = advanceRoomTimers(room, nowMsg, {
           connectedIds: this.getConnectedMemberIds(),
         });
         if (adv.justFinished && room.game) {
@@ -558,30 +607,43 @@ export class GameRoom extends DurableObject<Env> {
           resync = true;
         }
       }
-      ws.send(JSON.stringify({ type: "pong", serverTime: now } satisfies ServerMessage));
+      ws.send(JSON.stringify({ type: "pong", serverTime: nowMsg } satisfies ServerMessage));
       if (resync) {
         this.broadcastState();
       }
       return;
     }
 
-    const room = this.ensureRoom();
-    const att = (ws.deserializeAttachment() as SocketAttachment | null) ?? { memberId: null };
+    // Per-socket sliding-window message rate limit
+    const msgRate = allowRate(att.msgTimestamps, nowMsg, MSG_WINDOW_MS, MSG_MAX_IN_WINDOW);
+    att.msgTimestamps = msgRate.next;
+    ws.serializeAttachment(att);
+    if (!msgRate.ok) {
+      this.sendError(ws, "Slow down — too many actions.");
+      return;
+    }
+
+    this.loadRoom();
+    if (!this.room) {
+      this.sendError(ws, "Room not found or expired.");
+      try { ws.close(4004, "Room not found"); } catch {}
+      return;
+    }
+    const room = this.room;
 
     if (data.type === "join") {
-      const token = String(data.token || "").slice(0, 80);
-      if (!token) {
-        this.sendError(ws, "Missing player token.");
+      if (typeof data.token !== "string" || data.token.length < 1 || data.token.length > MAX_TOKEN_LEN) {
+        this.sendError(ws, "Invalid player token.");
         return;
       }
-
-      const requestedName = sanitizeName(data.name || "Player");
+      const token = data.token;
+      const requestedName = sanitizeName(typeof data.name === "string" ? data.name : "Player");
       let member = room.members.find((m) => m.token === token);
 
       if (member) {
         // Defer clearing disconnectedAt until after advanceRoomTimers checks
-        // whether 15s takeover / timeout elapsed while disconnected.
-        if (data.name && data.name.trim()) {
+        // whether 15s takeover / timeout / host grace elapsed while disconnected.
+        if (typeof data.name === "string" && data.name.trim()) {
           const otherNames = room.members
             .filter((m) => m.id !== member!.id)
             .map((m) => m.name);
@@ -592,6 +654,13 @@ export class GameRoom extends DurableObject<Env> {
         const name = deduplicateName(requestedName, otherNames);
         const seatedCount = this.getSeatedMembers(room).length;
         const canSit = room.status === "lobby" && seatedCount < MAX_SEATS;
+        if (!canSit) {
+          const specCount = room.members.filter((m) => m.isSpectator).length;
+          if (specCount >= MAX_SPECTATORS) {
+            this.sendError(ws, "Room is full.");
+            return;
+          }
+        }
         member = {
           id: makeId("p"),
           token,
@@ -605,7 +674,7 @@ export class GameRoom extends DurableObject<Env> {
         room.members.push(member);
       }
 
-      // Bind this socket to memberId (close any stale duplicate sockets for same member)
+      // Close any stale duplicate sockets for same member
       for (const other of this.ctx.getWebSockets()) {
         if (other === ws) continue;
         const otherAtt = other.deserializeAttachment() as SocketAttachment | null;
@@ -619,19 +688,20 @@ export class GameRoom extends DurableObject<Env> {
         }
       }
 
-      ws.serializeAttachment({ memberId: member.id } satisfies SocketAttachment);
       const now = Date.now();
-      const connectedIds = this.getConnectedMemberIds();
-
-      // FIRST catch up any overdue timers (15s bot takeover / normal timeout rules)
-      // using the member's actual disconnectedAt BEFORE clearing it!
-      // If the turn deadline has NOT passed, turnDeadline stays untouched (no free time).
-      const adv = advanceRoomTimers(room, now, { connectedIds });
+      // FIRST check overdue timers AND host grace using pre-reconnect connectedIds
+      // (so a host gone >15s cannot bypass grace expiry when alarm was slightly late).
+      const connectedBeforeJoin = this.getConnectedMemberIds();
+      const adv = advanceRoomTimers(room, now, { connectedIds: connectedBeforeJoin });
       if (adv.justFinished && room.game) {
         this.recordScoreboard(room, room.game);
       }
 
-      // Now clear disconnect flags since the player is actively back
+      // Bind this socket to memberId and clear disconnect flags since they are back
+      ws.serializeAttachment({
+        ...att,
+        memberId: member.id,
+      } satisfies SocketAttachment);
       member.disconnectedAt = null;
       member.botTakeover = false;
       this.ensureHost(room, now);
@@ -656,7 +726,14 @@ export class GameRoom extends DurableObject<Env> {
     }
 
     if (data.type === "reaction") {
-      if ((ALLOWED_EMOJIS as readonly string[]).includes(data.emoji)) {
+      const rxRate = allowRate(att.rxTimestamps, nowMsg, REACTION_WINDOW_MS, REACTION_MAX_IN_WINDOW);
+      att.rxTimestamps = rxRate.next;
+      ws.serializeAttachment(att);
+      if (!rxRate.ok) {
+        this.sendError(ws, "Too many reactions — wait a second.");
+        return;
+      }
+      if (typeof data.emoji === "string" && (ALLOWED_EMOJIS as readonly string[]).includes(data.emoji)) {
         this.broadcastRaw({
           type: "reaction",
           playerId: member.id,
@@ -712,12 +789,44 @@ export class GameRoom extends DurableObject<Env> {
         this.sendError(ws, "Cannot remove bots during a game.");
         return;
       }
+      if (typeof data.botId !== "string") {
+        this.sendError(ws, "Invalid bot ID.");
+        return;
+      }
       const idx = room.members.findIndex((m) => m.id === data.botId && m.isBot);
       if (idx >= 0) {
         room.members.splice(idx, 1);
         this.saveRoom();
         this.broadcastState();
       }
+      return;
+    }
+
+    if (data.type === "return_to_lobby") {
+      if (room.hostId !== memberId) {
+        this.sendError(ws, "Only the host can return to the lobby.");
+        return;
+      }
+      if (room.status !== "finished") {
+        this.sendError(ws, "You can only return to the lobby after a game finishes.");
+        return;
+      }
+      room.status = "lobby";
+      room.game = null;
+      room.turnDeadline = null;
+      room.botActionAt = null;
+      room.autoEndAt = null;
+      let seatedCount = this.getSeatedMembers(room).length;
+      for (const m of room.members) {
+        if (m.isSpectator && seatedCount < MAX_SEATS) {
+          m.isSpectator = false;
+          seatedCount++;
+        }
+        m.botTakeover = false;
+      }
+      this.saveRoom();
+      await this.scheduleNextAlarm();
+      this.broadcastState();
       return;
     }
 
@@ -742,7 +851,12 @@ export class GameRoom extends DurableObject<Env> {
       return;
     }
 
-    // In-game actions
+    // In-game actions — explicitly block spectators and validate payload types
+    if (member.isSpectator) {
+      this.sendError(ws, "Spectators cannot play actions.");
+      return;
+    }
+
     if (!room.game || room.status !== "playing") {
       this.sendError(ws, "No active game right now.");
       return;
@@ -753,8 +867,28 @@ export class GameRoom extends DurableObject<Env> {
     const result = (() => {
       switch (data.type) {
         case "play_card":
+          if (typeof data.cardId !== "string") {
+            return { ok: false as const, error: "Invalid card ID." };
+          }
+          if (
+            data.chosenColor !== undefined &&
+            data.chosenColor !== "red" &&
+            data.chosenColor !== "yellow" &&
+            data.chosenColor !== "green" &&
+            data.chosenColor !== "blue"
+          ) {
+            return { ok: false as const, error: "Invalid color." };
+          }
           return playCard(room.game!, memberId, data.cardId, data.chosenColor);
         case "choose_color":
+          if (
+            data.color !== "red" &&
+            data.color !== "yellow" &&
+            data.color !== "green" &&
+            data.color !== "blue"
+          ) {
+            return { ok: false as const, error: "Invalid color." };
+          }
           return chooseColor(room.game!, memberId, data.color);
         case "draw_card":
           return drawCard(room.game!, memberId);
@@ -766,6 +900,8 @@ export class GameRoom extends DurableObject<Env> {
           return callUno(room.game!, memberId);
         case "catch_uno":
           return catchUno(room.game!, memberId);
+        default:
+          return { ok: false as const, error: "Unknown action." };
       }
     })();
 

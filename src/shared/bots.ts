@@ -72,6 +72,14 @@ export function chooseBotAction(
 
   const playable = player.hand.filter((c) => isCardPlayableOnState(c, state));
 
+  // Pre-call UNO before playing the second-to-last card — including when stacking +2/+4!
+  if (player.hand.length === 2 && !player.unoCalled && playable.length > 0) {
+    const rememberChance = difficulty === "smart" ? 0.92 : 0.45;
+    if (rng() < rememberChance) {
+      return { type: "call_uno" };
+    }
+  }
+
   // Facing a draw stack
   if (state.pendingDraw > 0) {
     if (playable.length > 0) {
@@ -96,14 +104,6 @@ export function chooseBotAction(
       return { type: "play_card", cardId: card.id, chosenColor };
     }
     return { type: "take_penalty" };
-  }
-
-  // Should the bot remember to call UNO before playing its second-to-last card?
-  if (player.hand.length === 2 && !player.unoCalled && playable.length > 0) {
-    const rememberChance = difficulty === "smart" ? 0.92 : 0.45;
-    if (rng() < rememberChance) {
-      return { type: "call_uno" };
-    }
   }
 
   // No playable cards -> draw or pass
@@ -178,9 +178,12 @@ function pickSmartCard(state: GameState, botId: string, playable: Card[]): Card 
       if (card.kind === "reverse") score += 0.3;
     }
 
-    // If down to 2 cards, play action cards first to disrupt the opponent
-    if (hand.length <= 2 && card.kind !== "number") {
-      score += 8;
+    // If down to 2 cards, aggressively play action cards (including Wild+4) to disrupt & set up win
+    if (hand.length <= 2) {
+      if (card.kind === "wild4") score += 26;
+      else if (card.kind === "draw2") score += 20;
+      else if (card.kind === "skip" || card.kind === "reverse") score += 16;
+      else if (card.kind === "wild") score += 10;
     }
 
     if (score > bestScore) {
