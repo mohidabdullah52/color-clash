@@ -176,14 +176,20 @@ export function computeNextAlarmAt(
     candidates.push(now + ROOM_TTL_MS);
   }
 
-  // Schedule host grace transfer deadline even in lobby/finished states
-  if (room.hostId) {
+  // Schedule host grace transfer deadline ONLY while it is still in the future
+  // AND there is another connected human to transfer host to.
+  // (Without this guard, a disconnected solo host spun the DO alarm every 50ms!)
+  if (room.hostId && connectedIds) {
     const host = room.members.find((m) => m.id === room.hostId);
+    const hasOtherConnectedHuman = room.members.some(
+      (m) => !m.isBot && m.id !== room.hostId && connectedIds.has(m.id)
+    );
     if (
       host &&
       !host.isBot &&
       host.disconnectedAt !== null &&
-      (!connectedIds || !connectedIds.has(host.id))
+      !connectedIds.has(host.id) &&
+      hasOtherConnectedHuman
     ) {
       candidates.push(host.disconnectedAt + HOST_GRACE_MS);
     }
@@ -195,7 +201,13 @@ export function computeNextAlarmAt(
     if (room.turnDeadline !== null) candidates.push(room.turnDeadline);
 
     for (const m of room.members) {
-      if (!m.isBot && !m.isSpectator && m.disconnectedAt !== null && !m.botTakeover) {
+      if (
+        !m.isBot &&
+        !m.isSpectator &&
+        m.disconnectedAt !== null &&
+        !m.botTakeover &&
+        (!connectedIds || !connectedIds.has(m.id))
+      ) {
         candidates.push(m.disconnectedAt + DISCONNECT_TAKEOVER_MS);
       }
     }

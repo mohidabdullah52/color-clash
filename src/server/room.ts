@@ -164,11 +164,13 @@ export class GameRoom extends DurableObject<Env> {
     }
   }
 
-  private saveRoom() {
+  private saveRoom(touchActivity = true) {
     if (!this.room) return;
     const now = Date.now();
-    this.room.lastActivityAt = now;
-    this.room.cleanupAt = now + ROOM_TTL_MS;
+    if (touchActivity) {
+      this.room.lastActivityAt = now;
+      this.room.cleanupAt = now + ROOM_TTL_MS;
+    }
     this.ctx.storage.sql.exec(
       `INSERT INTO room_state (id, data, updated_at)
        VALUES (1, ?, ?)
@@ -986,9 +988,10 @@ export class GameRoom extends DurableObject<Env> {
       this.recordScoreboard(room, room.game);
     }
 
-    // ALWAYS persist whenever timer fields, takeover flags, or game state changed!
+    // ALWAYS persist whenever timer fields, takeover flags, or game state changed
+    // without bumping 24h cleanupAt on background bot/alarm ticks.
     if (adv.dirty) {
-      this.saveRoom();
+      this.saveRoom(false);
     }
     if (adv.broadcast) {
       this.broadcastState();

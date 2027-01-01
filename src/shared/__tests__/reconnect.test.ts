@@ -238,4 +238,30 @@ describe("Reconnect & Durable Object timer logic", () => {
     const adv = advanceRoomTimers(room, room.cleanupAt + 1);
     expect(adv.expired).toBe(true);
   });
+
+  it("NEVER spins the DO alarm every 50ms when a solo host disconnects and stays gone", () => {
+    const start = 1_000_000;
+    const room = makeRoom(start);
+    room.status = "finished";
+    room.game!.phase = "finished";
+    room.turnDeadline = null;
+    room.botActionAt = null;
+    room.autoEndAt = null;
+    // Only human host disconnected 20 seconds ago; no other human is connected
+    room.members[0].disconnectedAt = start - 20_000;
+
+    const nextAlarm = computeNextAlarmAt(room, start, new Set());
+    // Must sleep until cleanupAt (24h later), NOT start + 50!
+    expect(nextAlarm).toBe(room.cleanupAt);
+  });
+
+  it("sleeps until cleanupAt in a finished lobby when no other human can take host", () => {
+    const start = 1_000_000;
+    const lobby = makeTwoHumanLobby(start);
+    lobby.members[0].disconnectedAt = start - 30_000;
+    lobby.members[1].disconnectedAt = start - 10_000;
+
+    const nextAlarm = computeNextAlarmAt(lobby, start, new Set());
+    expect(nextAlarm).toBe(lobby.cleanupAt);
+  });
 });
