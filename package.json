@@ -1,0 +1,33 @@
+{
+  "name": "color-clash",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:worker": "npm run build:client && wrangler dev",
+    "build": "npm run build:client && npm run typecheck",
+    "build:client": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "deploy": "npm run build:client && wrangler deploy"
+  },
+  "dependencies": {
+    "@fontsource/lilita-one": "^6.0.0",
+    "@fontsource/nunito": "^6.0.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250401.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "playwright": "^1.66.1",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.1.1",
+    "wrangler": "^4.10.0"
+  }
+}
