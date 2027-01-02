@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Card as CardModel, CardColor, GameEvent } from "../../shared/engine";
 import {
   ALLOWED_EMOJIS,
@@ -18,14 +18,37 @@ import {
   animateSkipStamp,
   animateWildBurst,
   cancelAllAnims,
+  getElementAngle,
   getRectCenter,
-  isReducedMotion,
   popBadge,
   shakeElement,
   spawnConfettiBurst,
   spinArrows,
   type AnimHandles,
 } from "../cardAnimations";
+import {
+  cardTilt,
+  dur,
+  getMotionSpeed,
+  MOTION,
+  setMotionSpeed,
+  type MotionSpeed,
+} from "../motion";
+import {
+  buildSnapState,
+  commitColor,
+  commitDirection,
+  commitMyCard,
+  commitOpeningCard,
+  commitPlayedCard,
+  commitReshuffle,
+  commitTurn,
+  PresentationStore,
+  removeMyCard,
+  reserveMyCard,
+  stepDrawPile,
+  stepSeatCount,
+} from "../presentation";
 import { Card, CardBack, COLOR_NAME, ColorShape } from "./Card";
 import { ColorPicker } from "./ColorPicker";
 import { ResultsModal } from "./ResultsModal";
@@ -42,13 +65,9 @@ interface GameViewProps {
 
 interface QueuedBatch {
   seq: number;
+  room: RoomStateView;
   events: GameEvent[];
-  topCard: CardModel;
-  direction: 1 | -1;
-  handSize: number;
-  seatOrder: string[];
-  pendingDraw: number;
-  newMyCardIds: string[];
+  addedCards: CardModel[];
 }
 
 function formatSeatName(seat: { name: string; isBot: boolean }): string {
@@ -121,7 +140,7 @@ function DirectionArrows({
         stroke="#e7aa1d"
         strokeWidth="9"
         strokeLinecap="round"
-        opacity="0.9"
+        opacity="0.92"
       />
       <polygon points="73,14 47,16 60,36" fill="#f7be22" />
 
@@ -131,7 +150,7 @@ function DirectionArrows({
         stroke="#e7aa1d"
         strokeWidth="9"
         strokeLinecap="round"
-        opacity="0.9"
+        opacity="0.92"
       />
       <polygon points="207,166 233,164 220,144" fill="#f7be22" />
     </svg>
@@ -189,8 +208,10 @@ function getDesktopSeatPositions(
 
 function OpponentSeat({
   seat,
+  displayCount,
   isActive,
   timerProgress,
+  timerUrgency,
   canCatch,
   onCatch,
   compact,
@@ -198,15 +219,17 @@ function OpponentSeat({
   badgeRef,
 }: {
   seat: RoomSeatView;
+  displayCount: number;
   isActive: boolean;
   timerProgress: number;
+  timerUrgency: "normal" | "warn" | "urgent";
   canCatch: boolean;
   onCatch: () => void;
   compact: boolean;
   avatarRef?: (el: HTMLDivElement | null) => void;
   badgeRef?: (el: HTMLDivElement | null) => void;
 }) {
-  const miniCount = Math.min(4, Math.max(0, seat.cardCount));
+  const miniCount = seat.finished ? 0 : Math.min(4, Math.max(0, displayCount));
   const ringR = 27;
   const circumference = 2 * Math.PI * ringR;
   const dashOffset = circumference * (1 - Math.max(0, Math.min(1, timerProgress)));
@@ -224,7 +247,11 @@ function OpponentSeat({
     >
       <div className="opp-avatar-wrap">
         {isActive && (
-          <svg className="turn-ring-svg" viewBox="0 0 64 64" aria-hidden="true">
+          <svg
+            className={`turn-ring-svg urgency-${timerUrgency}`}
+            viewBox="0 0 64 64"
+            aria-hidden="true"
+          >
             <circle cx="32" cy="32" r={ringR} className="turn-ring-track" />
             <circle
               cx="32"
@@ -240,7 +267,7 @@ function OpponentSeat({
         <div
           ref={avatarRef}
           className="opp-avatar"
-          aria-label={`${displayName}, ${seat.cardCount} cards`}
+          aria-label={`${displayName}, ${displayCount} cards`}
         >
           <span>{seat.name.charAt(0).toUpperCase()}</span>
         </div>
@@ -249,23 +276,24 @@ function OpponentSeat({
           ref={badgeRef}
           className={`opp-count-badge ${seat.finished ? "done" : ""}`}
         >
-          {seat.finished ? `#${seat.finishPlace}` : seat.cardCount}
+          {seat.finished ? `#${seat.finishPlace}` : displayCount}
         </div>
 
         {!seat.finished && miniCount > 0 && (
           <div className="opp-mini-fan" aria-hidden="true">
             {Array.from({ length: miniCount }, (_, i) => {
               const offset = i - (miniCount - 1) / 2;
+              const isFront = i === miniCount - 1;
               return (
                 <div
                   key={i}
-                  className="opp-mini-card"
+                  className={`opp-mini-card ${isFront ? "is-front" : ""}`}
                   style={{
                     transform: `translateX(${offset * 6.5}px) rotate(${offset * 12}deg)`,
                     zIndex: i + 1,
                   }}
                 >
-                  <span>CC</span>
+                  {isFront && <div className="opp-mini-diamond" />}
                 </div>
               );
             })}
@@ -279,7 +307,7 @@ function OpponentSeat({
         {!seat.connected && !seat.isBot && !seat.botTakeover && (
           <span className="opp-tag off">Off</span>
         )}
-        {seat.unoCalled && seat.cardCount === 1 && (
+        {seat.unoCalled && displayCount === 1 && (
           <span className="opp-tag uno">UNO</span>
         )}
       </div>
@@ -313,6 +341,7 @@ export function GameView({
   const [pendingCardId, setPendingCardId] = useState<string | null>(null);
   const [showEmoji, setShowEmoji] = useState(false);
   const [muted, setMutedState] = useState(() => isMuted());
+  const [motionSpeed, setMotionSpeedState] = useState<MotionSpeed>(() => getMotionSpeed());
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
   const [actionCue, setActionCue] = useState<{
@@ -321,7 +350,29 @@ export function GameView({
     tone: "draw" | "warn" | "info";
   } | null>(null);
 
-  // DOM refs for WAAPI animations (never trigger React re-renders per frame)
+  // Presentation store: separates displayed state (hand, counts, discard history, turn) from live server state
+  const storeRef = useRef<PresentationStore | null>(null);
+  if (!storeRef.current) {
+    const store = new PresentationStore();
+    if (
+      room.game &&
+      connected &&
+      typeof document !== "undefined" &&
+      document.visibilityState === "visible" &&
+      room.game.turnNumber === 1 &&
+      room.game.lastEvents.some((e) => e.type === "game_started")
+    ) {
+      store.beginDeal(room);
+    } else {
+      store.snap(room);
+    }
+    storeRef.current = store;
+  }
+  const store = storeRef.current;
+  const presented = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const view = presented ?? buildSnapState(room);
+
+  // DOM refs for WAAPI animations (zero React re-renders per frame)
   const tableStageRef = useRef<HTMLElement | null>(null);
   const drawPileRef = useRef<HTMLButtonElement | null>(null);
   const discardWrapRef = useRef<HTMLDivElement | null>(null);
@@ -329,21 +380,23 @@ export function GameView({
   const stackBadgeRef = useRef<HTMLDivElement | null>(null);
   const arrowsRef = useRef<SVGSVGElement | null>(null);
   const handAreaRef = useRef<HTMLElement | null>(null);
+  const handScrollRef = useRef<HTMLDivElement | null>(null);
   const fxOverlayRef = useRef<HTMLDivElement | null>(null);
   const emojiWrapRef = useRef<HTMLDivElement | null>(null);
 
   const seatAvatarRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const seatBadgeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const handSlotRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const lastClickOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const lastClickRef = useRef<{ pt: { x: number; y: number }; angle: number } | null>(null);
 
-  // Animation queue + reconnect/visibility guard
+  // Animation queue + abort/reconnect/visibility guards
   const activeAnimsRef = useRef<Set<Animation>>(new Set());
+  const abortRef = useRef<AbortController | null>(null);
   const queueRef = useRef<QueuedBatch[]>([]);
   const drainingRef = useRef(false);
   const lastEventSeqRef = useRef<number | null>(null);
   const prevConnectedRef = useRef(connected);
-  const prevHandIdsRef = useRef<Set<string> | null>(null);
+  const prevHandMapRef = useRef<Map<string, CardModel> | null>(null);
   const prevTurnRef = useRef<string | null>(null);
   const prevPhaseRef = useRef<string | null>(null);
   const prevRxCountRef = useRef(0);
@@ -368,29 +421,37 @@ export function GameView({
     }, 2200);
   }, []);
 
-  const flushAnimations = useCallback(() => {
-    queueRef.current.length = 0;
-    const h = getHandles();
-    if (h) cancelAllAnims(h);
-  }, [getHandles]);
+  const flushAnimations = useCallback(
+    (snapToLive = true) => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      queueRef.current.length = 0;
+      const h = getHandles();
+      if (h) cancelAllAnims(h);
+      if (snapToLive) {
+        store.snap(roomRef.current);
+      }
+    },
+    [getHandles, store]
+  );
 
   // Clear queued/active animations on unmount or tab hidden
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== "visible") {
-        flushAnimations();
+        flushAnimations(true);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
-      flushAnimations();
+      flushAnimations(false);
       if (cueTimerRef.current) window.clearTimeout(cueTimerRef.current);
       if (pendingTimerRef.current) window.clearTimeout(pendingTimerRef.current);
     };
   }, [flushAnimations]);
 
-  // Return optimistically disabled card immediately if the server rejects the move
+  // Shake & unlock optimistically disabled card immediately if the server rejects the move
   useEffect(() => {
     if (errorSeq !== prevErrorSeqRef.current) {
       prevErrorSeqRef.current = errorSeq;
@@ -401,10 +462,12 @@ export function GameView({
           window.clearTimeout(pendingTimerRef.current);
           pendingTimerRef.current = null;
         }
-        shakeElement(el, 7, 260, activeAnimsRef.current);
+        store.snap(roomRef.current);
+        sfx.invalidTap();
+        shakeElement(el, 7, dur(MOTION.invalidShake), activeAnimsRef.current);
       }
     }
-  }, [errorSeq, pendingCardId]);
+  }, [errorSeq, pendingCardId, store]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 100);
@@ -430,75 +493,118 @@ export function GameView({
     };
   }, [showEmoji]);
 
-  // Drain event queue sequentially in strict server order
+  // Drain event queue sequentially in strict server order, committing presentation state at each landing beat
   const drainQueue = useCallback(async () => {
     if (drainingRef.current) return;
     drainingRef.current = true;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+
     try {
-      while (queueRef.current.length > 0) {
+      while (queueRef.current.length > 0 && !signal.aborted) {
         if (document.visibilityState !== "visible") {
-          flushAnimations();
+          flushAnimations(true);
           break;
         }
         const batch = queueRef.current.shift()!;
         const handles = getHandles();
-        if (!handles) continue;
+        if (!handles) {
+          store.snap(batch.room);
+          continue;
+        }
 
-        const r = roomRef.current;
-        const myId = r.you.id;
+        const batchGame = batch.room.game;
+        if (!batchGame) {
+          store.snap(batch.room);
+          continue;
+        }
+
+        const myId = batch.room.you.id;
         const nameOf = (id?: string) => {
           if (!id) return "Someone";
           if (id === myId) return "You";
-          const s = r.seats.find((x) => x.id === id);
+          const s = batch.room.seats.find((x) => x.id === id);
           return s ? formatSeatName(s) : "Someone";
         };
-        const deckPt = getRectCenter(drawPileRef.current);
-        const discardPt = getRectCenter(discardWrapRef.current);
-        const handPt = getRectCenter(handAreaRef.current);
-        const discardRect = discardWrapRef.current?.getBoundingClientRect();
-        const cardW = discardRect && discardRect.width > 0 ? Math.round(discardRect.width) : 82;
         const targetForPlayer = (id?: string) => {
           if (!id) return null;
-          return id === myId ? handPt : getRectCenter(seatAvatarRefs.current.get(id));
+          return id === myId
+            ? getRectCenter(handAreaRef.current)
+            : getRectCenter(seatAvatarRefs.current.get(id));
+        };
+        const measurePiles = () => {
+          const deckPt = getRectCenter(drawPileRef.current);
+          const discardPt = getRectCenter(discardWrapRef.current);
+          const discardRect = discardWrapRef.current?.getBoundingClientRect();
+          const pileW = discardRect && discardRect.width > 0 ? Math.round(discardRect.width) : 82;
+          const handRect = handSlotRefs.current.values().next().value?.getBoundingClientRect();
+          const handW = handRect && handRect.width > 0 ? Math.round(handRect.width) : Math.max(58, pileW - 10);
+          return { deckPt, discardPt, pileW, handW };
         };
 
+        // Track remaining draws in this batch so reshuffle ticks deck count to pre-draw total accurately
+        let pendingDrawsInBatch = 0;
+        for (const e of batch.events) {
+          if (e.type === "card_drawn") pendingDrawsInBatch += 1;
+          else if (e.type === "penalty_taken" || e.type === "uno_caught") pendingDrawsInBatch += e.count ?? 0;
+        }
+        let addedCursor = 0;
+
         for (const evt of batch.events) {
-          if (document.visibilityState !== "visible") {
-            flushAnimations();
-            break;
-          }
+          if (signal.aborted || document.visibilityState !== "visible") break;
+          const { deckPt, discardPt, pileW, handW } = measurePiles();
 
           if (evt.type === "game_started" && deckPt && discardPt) {
-            const slots = (r.game?.myHand ?? [])
-              .map((c) => handSlotRefs.current.get(c.id))
-              .filter((el): el is HTMLButtonElement => Boolean(el));
-            const underEls = Array.from(
-              discardWrapRef.current?.querySelectorAll<HTMLElement>(".discard-under") ?? []
-            );
+            store.beginDeal(batch.room);
             await animateDeal(handles, {
+              deckEl: drawPileRef.current,
               deckPt,
               discardPt,
-              seatOrder: batch.seatOrder,
-              handSize: batch.handSize,
+              seatOrder: batchGame.seatOrder,
+              handSize: batchGame.handSize,
               myId,
+              myHand: batchGame.myHand,
+              openingCard: batchGame.topCard,
+              openingColor: batchGame.currentColor,
+              pileCardWidth: pileW,
+              handCardWidth: handW,
               targetForPlayer,
-              badgeForPlayer: (id) => seatBadgeRefs.current.get(id) ?? null,
-              getLiveSeatCount: (id) => {
-                const s = roomRef.current.seats.find((x) => x.id === id);
-                return s && !s.finished ? s.cardCount : null;
-              },
-              cardWidth: cardW,
-              discardEl: discardWrapRef.current,
-              discardUnderEls: underEls,
-              handSlotEls: slots,
-              openingCardEl: discardCardRef.current,
+              getMySlotEl: (cardId) => handSlotRefs.current.get(cardId) ?? null,
+              getOppBadgeEl: (id) => seatBadgeRefs.current.get(id) ?? null,
+              getDiscardCardEl: () => discardCardRef.current,
+              onReserveMyCard: (card) =>
+                store.update((p) => reserveMyCard(p, card, batchGame.myHand)),
+              onCommitMyCard: (cardId) =>
+                store.update((p) => commitMyCard(p, cardId, undefined, batchGame.myHand)),
+              onStepOpponent: (seatId) => store.update((p) => stepSeatCount(p, seatId, 1)),
+              onStepDeck: (delta) => store.update((p) => stepDrawPile(p, delta)),
+              onCommitOpeningCard: () =>
+                store.update((p) =>
+                  commitOpeningCard(
+                    p,
+                    batchGame.topCard,
+                    batchGame.currentColor,
+                    batchGame.currentPlayerId,
+                    batchGame.drawPileCount
+                  )
+                ),
+              signal,
             });
             continue;
           }
 
           if (evt.type === "deck_reshuffled" && discardPt && deckPt) {
             showCue("Deck reshuffled!", "info");
-            await animateReshuffle(handles, discardPt, deckPt, cardW);
+            const preDrawTarget = batchGame.drawPileCount + pendingDrawsInBatch;
+            await animateReshuffle(
+              handles,
+              discardPt,
+              deckPt,
+              pileW,
+              () => store.update((p) => commitReshuffle(p, preDrawTarget)),
+              signal
+            );
             continue;
           }
 
@@ -507,100 +613,147 @@ export function GameView({
             continue;
           }
 
-          if (evt.type === "card_played" && discardPt) {
+          if (evt.type === "card_played" && evt.card && discardPt) {
+            const playedCard = evt.card;
             const isMe = evt.playerId === myId;
-            const fromPt = isMe
-              ? lastClickOriginRef.current ?? handPt
-              : targetForPlayer(evt.playerId);
-            if (isMe) lastClickOriginRef.current = null;
+            const clickInfo = isMe ? lastClickRef.current : null;
+            if (isMe) lastClickRef.current = null;
 
-            const kind = evt.card?.kind;
+            const fromPt =
+              clickInfo?.pt ??
+              (isMe ? getRectCenter(handAreaRef.current) : targetForPlayer(evt.playerId));
+            const fromAngle = clickInfo?.angle ?? (isMe ? -4 : -14);
+
+            // Lift out of my hand / decrement opponent seat immediately at launch
+            if (isMe) {
+              store.update((p) => removeMyCard(p, playedCard.id));
+            } else if (evt.playerId) {
+              store.update((p) => stepSeatCount(p, evt.playerId!, -1));
+            }
+
+            const kind = playedCard.kind;
             if (kind === "skip") sfx.skip();
             else if (kind === "reverse") sfx.reverse();
             else if (kind === "draw2" || kind === "wild4") sfx.stack();
             else sfx.playCard();
 
+            const commitCard = () => {
+              const nextPending =
+                kind === "draw2" || kind === "wild4" ? batchGame.pendingDraw : 0;
+              const nextType =
+                kind === "draw2" || kind === "wild4" ? batchGame.pendingDrawType : null;
+              store.update((p) =>
+                commitPlayedCard(p, playedCard, {
+                  color: evt.color ?? (playedCard.color !== "wild" ? playedCard.color : playedCard.chosenColor),
+                  pendingDraw: nextPending,
+                  pendingDrawType: nextType,
+                })
+              );
+            };
+
             if (fromPt) {
-              if (discardCardRef.current && !isReducedMotion()) {
-                discardCardRef.current.style.opacity = "0";
-              }
               await animatePlayCard(handles, {
+                card: playedCard,
                 isMe,
                 fromPt,
+                fromAngle,
                 toPt: discardPt,
-                width: cardW,
-                faceCardEl: discardCardRef.current,
+                width: pileW,
                 discardWrapEl: discardWrapRef.current,
+                onLand: commitCard,
+                signal,
               });
-              if (discardCardRef.current) discardCardRef.current.style.opacity = "";
+            } else {
+              commitCard();
             }
 
             // +2 / +4 stack pop & table shake on +4
             if (kind === "draw2" || kind === "wild4") {
-              popBadge(stackBadgeRef.current, 1.48, 300, handles.active);
+              popBadge(stackBadgeRef.current, 1.48, dur(300), handles.active);
               if (kind === "wild4") {
-                shakeElement(tableStageRef.current, 9, 420, handles.active);
+                shakeElement(tableStageRef.current, 9, dur(MOTION.tableShake), handles.active);
               }
             }
 
-            // Wild chosen color burst immediately if color came with card_played
-            if (evt.color && discardPt) {
-              animateWildBurst(handles, discardPt, evt.color);
+            if (evt.color && discardPt && !signal.aborted) {
+              void animateWildBurst(handles, discardPt, evt.color, signal);
             }
             continue;
           }
 
           if (evt.type === "color_chosen" && evt.color && discardPt) {
-            await animateWildBurst(handles, discardPt, evt.color);
+            store.update((p) => commitColor(p, evt.color!));
+            await animateWildBurst(handles, discardPt, evt.color, signal);
             continue;
           }
 
           if (evt.type === "direction_reversed") {
-            spinArrows(arrowsRef.current, batch.direction, handles.active);
+            store.update((p) => commitDirection(p, batchGame.direction));
+            spinArrows(arrowsRef.current, batchGame.direction, handles.active);
             continue;
           }
 
           if (evt.type === "player_skipped") {
             const targetPt = targetForPlayer(evt.targetId);
             if (targetPt) {
-              await animateSkipStamp(handles, targetPt);
+              await animateSkipStamp(handles, targetPt, signal);
             }
             continue;
           }
 
           if (evt.type === "card_drawn" && deckPt) {
+            pendingDrawsInBatch = Math.max(0, pendingDrawsInBatch - 1);
             const isMe = evt.playerId === myId;
-            const toPt = isMe && batch.newMyCardIds.length > 0
-              ? getRectCenter(handSlotRefs.current.get(batch.newMyCardIds[0])) ?? handPt
-              : targetForPlayer(evt.playerId);
-            const faceEl =
-              isMe && batch.newMyCardIds.length > 0
-                ? handSlotRefs.current.get(batch.newMyCardIds[0]) ?? null
-                : null;
-            if (faceEl && !isReducedMotion()) faceEl.style.opacity = "0";
+            const drawnCard = isMe ? batch.addedCards[addedCursor++] : undefined;
+            const fallbackToPt = targetForPlayer(evt.playerId);
+
+            // Step deck count down immediately as the card leaves
+            store.update((p) => stepDrawPile(p, -1));
             showCue(isMe ? "You drew 1 card" : `${nameOf(evt.playerId)} drew 1 card`, "draw");
-            if (toPt) {
+
+            if (fallbackToPt) {
+              // Ensure newly drawn card in a >10 scroll hand stays smoothly visible
+              if (isMe && drawnCard && handScrollRef.current) {
+                const slot = handSlotRefs.current.get(drawnCard.id);
+                if (slot) slot.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+              }
               await animateDrawSingle(handles, {
                 isMe,
+                card: drawnCard,
                 deckPt,
-                toPt,
-                width: cardW,
-                faceCardEl: faceEl,
-                opponentBadgeEl: !isMe && evt.playerId ? seatBadgeRefs.current.get(evt.playerId) ?? null : null,
+                fallbackToPt,
+                width: isMe ? handW : pileW,
+                getMySlotEl: drawnCard
+                  ? () => handSlotRefs.current.get(drawnCard.id) ?? null
+                  : undefined,
+                getOpponentBadgeEl:
+                  !isMe && evt.playerId ? () => seatBadgeRefs.current.get(evt.playerId!) ?? null : undefined,
+                onReserve:
+                  isMe && drawnCard
+                    ? () => store.update((p) => reserveMyCard(p, drawnCard, batchGame.myHand))
+                    : undefined,
+                onLand: () => {
+                  if (isMe && drawnCard) {
+                    store.update((p) => commitMyCard(p, drawnCard.id, drawnCard, batchGame.myHand));
+                  } else if (!isMe && evt.playerId) {
+                    store.update((p) => stepSeatCount(p, evt.playerId!, 1));
+                  }
+                },
+                signal,
               });
-            }
-            if (faceEl) {
-              faceEl.style.opacity = "";
-              faceEl.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 260 });
             }
             continue;
           }
 
           if (evt.type === "penalty_taken" && deckPt) {
+            const count = evt.count ?? 0;
+            pendingDrawsInBatch = Math.max(0, pendingDrawsInBatch - count);
             const isMe = evt.playerId === myId;
             const toPt = targetForPlayer(evt.playerId);
-            const count = evt.count ?? 0;
             const wasSkipped = evt.skipped === true;
+            const mySlice = isMe ? batch.addedCards.slice(addedCursor, addedCursor + count) : [];
+            if (isMe) addedCursor += mySlice.length;
+
             showCue(
               isMe
                 ? wasSkipped
@@ -611,15 +764,33 @@ export function GameView({
                   : `${nameOf(evt.playerId)} drew +${count}`,
               "warn"
             );
-            if (toPt) {
+
+            // Reset pending stack badge cleanly as penalty begins draining
+            store.update((p) => commitTurn(p, p.currentPlayerId ?? batchGame.currentPlayerId, 0, null));
+
+            if (toPt && count > 0) {
               await animatePenaltyStack(handles, {
                 isMe,
                 deckPt,
                 toPt,
-                width: cardW,
+                pileCardWidth: pileW,
+                handCardWidth: handW,
                 penaltyCount: count,
+                myAddedCards: mySlice,
                 includeBonus: false,
-                opponentBadgeEl: !isMe && evt.playerId ? seatBadgeRefs.current.get(evt.playerId) ?? null : null,
+                getMySlotEl: (id) => handSlotRefs.current.get(id) ?? null,
+                getOpponentBadgeEl:
+                  !isMe && evt.playerId ? () => seatBadgeRefs.current.get(evt.playerId!) ?? null : undefined,
+                onReserveMyCard: (card) =>
+                  store.update((p) => reserveMyCard(p, card, batchGame.myHand)),
+                onCommitMyCard: (cardId) =>
+                  store.update((p) => commitMyCard(p, cardId, undefined, batchGame.myHand)),
+                onStepOpponent:
+                  !isMe && evt.playerId
+                    ? () => store.update((p) => stepSeatCount(p, evt.playerId!, 1))
+                    : undefined,
+                onStepDeck: (delta) => store.update((p) => stepDrawPile(p, delta)),
+                signal,
               });
             }
             continue;
@@ -627,30 +798,49 @@ export function GameView({
 
           if (evt.type === "uno_called") {
             sfx.uno();
-            animatePopupText(handles, "UNO!", "uno", 1000);
+            void animatePopupText(handles, "UNO!", "uno", dur(MOTION.popupUno), signal);
             continue;
           }
 
           if (evt.type === "uno_caught" && deckPt) {
             sfx.catchUno();
+            const count = evt.count ?? 2;
+            pendingDrawsInBatch = Math.max(0, pendingDrawsInBatch - count);
             const isMe = evt.targetId === myId;
             const toPt = targetForPlayer(evt.targetId);
+            const mySlice = isMe ? batch.addedCards.slice(addedCursor, addedCursor + count) : [];
+            if (isMe) addedCursor += mySlice.length;
+
             showCue(
               isMe
-                ? `Caught by ${nameOf(evt.playerId)}! +2`
-                : `${nameOf(evt.playerId)} caught ${nameOf(evt.targetId)}! +2`,
+                ? `Caught by ${nameOf(evt.playerId)}! +${count}`
+                : `${nameOf(evt.playerId)} caught ${nameOf(evt.targetId)}! +${count}`,
               "warn"
             );
-            animatePopupText(handles, "CAUGHT! +2", "catch", 1100);
+            void animatePopupText(handles, `CAUGHT! +${count}`, "catch", dur(MOTION.popupCatch), signal);
             if (toPt) {
               await animatePenaltyStack(handles, {
                 isMe,
                 deckPt,
                 toPt,
-                width: cardW,
-                penaltyCount: evt.count ?? 2,
+                pileCardWidth: pileW,
+                handCardWidth: handW,
+                penaltyCount: count,
+                myAddedCards: mySlice,
                 includeBonus: false,
-                opponentBadgeEl: !isMe && evt.targetId ? seatBadgeRefs.current.get(evt.targetId) ?? null : null,
+                getMySlotEl: (id) => handSlotRefs.current.get(id) ?? null,
+                getOpponentBadgeEl:
+                  !isMe && evt.targetId ? () => seatBadgeRefs.current.get(evt.targetId!) ?? null : undefined,
+                onReserveMyCard: (card) =>
+                  store.update((p) => reserveMyCard(p, card, batchGame.myHand)),
+                onCommitMyCard: (cardId) =>
+                  store.update((p) => commitMyCard(p, cardId, undefined, batchGame.myHand)),
+                onStepOpponent:
+                  !isMe && evt.targetId
+                    ? () => store.update((p) => stepSeatCount(p, evt.targetId!, 1))
+                    : undefined,
+                onStepDeck: (delta) => store.update((p) => stepDrawPile(p, delta)),
+                signal,
               });
             }
             continue;
@@ -659,39 +849,56 @@ export function GameView({
           if (evt.type === "player_finished") {
             sfx.win();
             const place = evt.place ?? 1;
-            const label = evt.playerId === myId ? `YOU FINISHED #${place}!` : `#${place} ${nameOf(evt.playerId).toUpperCase()}!`;
-            spawnConfettiBurst(handles, 32);
-            await animatePopupText(handles, label, "win", 1150);
+            const label =
+              evt.playerId === myId
+                ? `YOU FINISHED #${place}!`
+                : `#${place} ${nameOf(evt.playerId).toUpperCase()}!`;
+            spawnConfettiBurst(handles, 34);
+            await animatePopupText(handles, label, "win", dur(MOTION.popupWin), signal);
             continue;
           }
 
           if (evt.type === "game_finished") {
-            spawnConfettiBurst(handles, 44);
+            spawnConfettiBurst(handles, 46);
           }
         }
+
+        // Hand off turn cleanly after this batch completes
+        if (!signal.aborted) {
+          store.update((p) =>
+            commitTurn(p, batchGame.currentPlayerId, batchGame.pendingDraw, batchGame.pendingDrawType)
+          );
+        }
+      }
+
+      // Invariant: once queue drains cleanly, displayed state strictly matches authoritative server state
+      if (!signal.aborted) {
+        store.snap(roomRef.current);
       }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       drainingRef.current = false;
     }
-  }, [flushAnimations, getHandles, showCue]);
+  }, [flushAnimations, getHandles, store, showCue]);
 
-  // Enqueue explicit server events ONLY when strictly advancing eventSeq while connected & visible
+  // Enqueue explicit server events strictly by eventSeq while connected & visible
   useEffect(() => {
     if (!game) return;
 
-    const currentIds = new Set(game.myHand.map((c) => c.id));
-    const addedIds: string[] = [];
-    if (prevHandIdsRef.current) {
-      for (const id of currentIds) {
-        if (!prevHandIdsRef.current.has(id)) addedIds.push(id);
+    const currentMap = new Map<string, CardModel>();
+    for (const c of game.myHand) currentMap.set(c.id, c);
+    const addedCards: CardModel[] = [];
+    if (prevHandMapRef.current) {
+      for (const c of game.myHand) {
+        if (!prevHandMapRef.current.has(c.id)) addedCards.push(c);
       }
     }
-    prevHandIdsRef.current = currentIds;
+    prevHandMapRef.current = currentMap;
 
     const reconnected = !prevConnectedRef.current && connected;
     prevConnectedRef.current = connected;
 
-    // Release optimistic card disable whenever server state advances
+    // Release optimistic card lock whenever server state advances
     if (lastEventSeqRef.current !== null && game.eventSeq !== lastEventSeqRef.current) {
       setPendingCardId(null);
       if (pendingTimerRef.current) {
@@ -700,28 +907,27 @@ export function GameView({
       }
     }
 
-    // Reconnect / tab hidden: jump straight to current state, never replay old animations!
+    // Reconnect or background tab: snap straight to live server state, never replay old animations!
     if (!connected || reconnected || document.visibilityState !== "visible") {
-      flushAnimations();
+      flushAnimations(true);
       lastEventSeqRef.current = game.eventSeq;
       return;
     }
 
-    // First mount: play Deal ONLY if brand new game started on turn 1; otherwise jump to live state
+    // First mount: animate Deal ONLY for a brand-new game on turn 1
     if (lastEventSeqRef.current === null) {
       lastEventSeqRef.current = game.eventSeq;
       if (game.turnNumber === 1 && game.lastEvents.some((e) => e.type === "game_started")) {
+        store.beginDeal(room);
         queueRef.current.push({
           seq: game.eventSeq,
+          room,
           events: game.lastEvents,
-          topCard: game.topCard,
-          direction: game.direction,
-          handSize: game.handSize,
-          seatOrder: game.seatOrder,
-          pendingDraw: game.pendingDraw,
-          newMyCardIds: addedIds,
+          addedCards,
         });
         window.requestAnimationFrame(() => void drainQueue());
+      } else {
+        store.snap(room);
       }
       return;
     }
@@ -732,22 +938,22 @@ export function GameView({
       if (game.lastEvents.length > 0) {
         queueRef.current.push({
           seq: game.eventSeq,
+          room,
           events: game.lastEvents,
-          topCard: game.topCard,
-          direction: game.direction,
-          handSize: game.handSize,
-          seatOrder: game.seatOrder,
-          pendingDraw: game.pendingDraw,
-          newMyCardIds: addedIds,
+          addedCards,
         });
-        // Keep queue bounded if browser lagged heavily
         if (queueRef.current.length > 4) {
           queueRef.current.splice(0, queueRef.current.length - 4);
         }
         window.requestAnimationFrame(() => void drainQueue());
+      } else if (!drainingRef.current) {
+        store.snap(room);
       }
+    } else if (!drainingRef.current && queueRef.current.length === 0) {
+      // Keep non-event updates (e.g., player connect/disconnect tags) in sync
+      store.snap(room);
     }
-  }, [game?.eventSeq, game?.myHand, connected, drainQueue, flushAnimations]);
+  }, [game?.eventSeq, game?.myHand, connected, drainQueue, flushAnimations, room, store]);
 
   // Turn chime & win sound
   useEffect(() => {
@@ -785,14 +991,26 @@ export function GameView({
     [game?.playableCardIds]
   );
 
+  const incomingSet = useMemo(
+    () => new Set(view.incomingCardIds),
+    [view.incomingCardIds]
+  );
+
   if (!game) return null;
 
-  const isMyTurn =
+  // Live legality drives clicks; displayed `view` drives smooth visuals
+  const isMyTurnLive =
     game.phase === "playing" &&
     game.currentPlayerId === room.you.id &&
     !room.you.isSpectator;
+  const isMyTurnShown =
+    !view.isDealing &&
+    game.phase === "playing" &&
+    view.currentPlayerId === room.you.id &&
+    !room.you.isSpectator;
+
   const mySeat = room.seats.find((s) => s.id === room.you.id);
-  const currentSeat = room.seats.find((s) => s.id === game.currentPlayerId);
+  const shownCurrentSeat = room.seats.find((s) => s.id === view.currentPlayerId);
 
   const orderedSeats = (() => {
     const order = game.seatOrder
@@ -809,6 +1027,8 @@ export function GameView({
     : null;
   const secondsLeft = msLeft !== null ? Math.ceil(msLeft / 1000) : null;
   const timerProgress = msLeft !== null ? Math.max(0, Math.min(1, msLeft / 30_000)) : 1;
+  const timerUrgency: "normal" | "warn" | "urgent" =
+    secondsLeft === null ? "normal" : secondsLeft <= 5 ? "urgent" : secondsLeft <= 10 ? "warn" : "normal";
 
   const hasTwoPhoneRows = !isDesktop && orderedSeats.length >= 4;
   const pileCardW = isDesktop
@@ -822,6 +1042,8 @@ export function GameView({
           ? 64
           : 70
         : 82;
+  const deckCardW = vp.w < 520 ? Math.max(46, Math.round(pileCardW * 0.72)) : pileCardW;
+  const hasSideOpps = isDesktop && orderedSeats.length >= 3;
   const arrowWidth = isDesktop
     ? isShortLaptop
       ? 210
@@ -834,7 +1056,8 @@ export function GameView({
           : 178
         : 204;
 
-  const handCount = game.myHand.length;
+  const displayedHand = view.myHand;
+  const handCount = displayedHand.length;
   const useScrollHand = handCount > 10;
 
   const handCardW = isDesktop
@@ -869,11 +1092,11 @@ export function GameView({
     mySeat &&
     !mySeat.finished &&
     !mySeat.unoCalled &&
-    ((isMyTurn && handCount === 2 && !game.autoEndPending && game.playableCardIds.length > 0) ||
-      (handCount === 1 && game.unoVulnerablePlayerId === room.you.id));
+    ((isMyTurnLive && game.myHand.length === 2 && !game.autoEndPending && game.playableCardIds.length > 0) ||
+      (game.myHand.length === 1 && game.unoVulnerablePlayerId === room.you.id));
 
   const canVoluntaryDraw =
-    isMyTurn &&
+    isMyTurnLive &&
     !game.autoEndPending &&
     !game.awaitingColorChoice &&
     game.pendingDraw === 0 &&
@@ -881,21 +1104,27 @@ export function GameView({
     !game.bonusCardId;
 
   const canTakePenalty =
-    isMyTurn &&
+    isMyTurnLive &&
     !game.autoEndPending &&
     !game.awaitingColorChoice &&
     game.pendingDraw > 0;
 
   const canPass =
-    isMyTurn &&
+    isMyTurnLive &&
     !game.autoEndPending &&
     !game.awaitingColorChoice &&
     (game.hasDrawnThisTurn || Boolean(game.bonusCardId));
 
+  // If the user acts while an animation is finishing, settle cleanly so input always feels instant
+  const preemptIfBusy = () => {
+    if (drainingRef.current || queueRef.current.length > 0) {
+      flushAnimations(true);
+    }
+  };
+
   const startOptimisticLock = (cardId: string) => {
     setPendingCardId(cardId);
     if (pendingTimerRef.current) window.clearTimeout(pendingTimerRef.current);
-    // Safety fallback if socket drops before server replies
     pendingTimerRef.current = window.setTimeout(() => {
       setPendingCardId(null);
       pendingTimerRef.current = null;
@@ -903,14 +1132,19 @@ export function GameView({
   };
 
   const handleCardClick = (card: CardModel, el: HTMLButtonElement | null) => {
-    const isPlayable = isMyTurn && playableSet.has(card.id);
+    if (incomingSet.has(card.id)) return;
+    const isPlayable = isMyTurnLive && playableSet.has(card.id);
     if (!isPlayable) {
-      // Tactile shake when tapping an unplayable card — never sends to server
-      shakeElement(el, 6, 220, activeAnimsRef.current);
+      sfx.invalidTap();
+      shakeElement(el, 6, dur(MOTION.invalidShake), activeAnimsRef.current);
       return;
     }
     if (pendingCardId) return;
-    lastClickOriginRef.current = getRectCenter(el);
+    preemptIfBusy();
+    const pt = getRectCenter(el);
+    if (pt) {
+      lastClickRef.current = { pt, angle: getElementAngle(el) };
+    }
     if (card.color === "wild") {
       setPendingWildCard(card);
       return;
@@ -921,11 +1155,12 @@ export function GameView({
 
   const handleColorPick = (color: CardColor) => {
     if (pendingCardId) return;
+    preemptIfBusy();
     if (pendingWildCard) {
       startOptimisticLock(pendingWildCard.id);
       send({ type: "play_card", cardId: pendingWildCard.id, chosenColor: color });
       setPendingWildCard(null);
-    } else if (isMyTurn && game.awaitingColorChoice) {
+    } else if (isMyTurnLive && game.awaitingColorChoice) {
       startOptimisticLock("color_choice");
       send({ type: "choose_color", color });
     }
@@ -935,6 +1170,12 @@ export function GameView({
     const next = !muted;
     setMuted(next);
     setMutedState(next);
+  };
+
+  const toggleSpeed = () => {
+    const next: MotionSpeed = motionSpeed === "relaxed" ? "snappy" : "relaxed";
+    setMotionSpeed(next);
+    setMotionSpeedState(next);
   };
 
   const copyInvite = async () => {
@@ -948,8 +1189,24 @@ export function GameView({
     }
   };
 
-  const stackScale = Math.min(1.18, 1 + Math.max(0, game.pendingDraw - 2) * 0.025);
-  const stackCardType = game.pendingDrawType === "wild4" ? "+4" : "+2";
+  const stackScale = Math.min(1.18, 1 + Math.max(0, view.pendingDraw - 2) * 0.025);
+  const stackCardType = (view.pendingDrawType ?? game.pendingDrawType) === "wild4" ? "+4" : "+2";
+
+  // Dynamic deck thickness layers based on displayed drawPileCount
+  const deckLayerCount =
+    view.drawPileCount <= 1
+      ? 0
+      : view.drawPileCount <= 15
+        ? 1
+        : view.drawPileCount <= 40
+          ? 2
+          : view.drawPileCount <= 70
+            ? 3
+            : 4;
+
+  // Real discard pile history (max 3 under-cards + top card; empty while dealing)
+  const topDiscard = view.discardStack.length > 0 ? view.discardStack[view.discardStack.length - 1] : null;
+  const underDiscardCards = view.discardStack.length > 1 ? view.discardStack.slice(0, -1) : [];
 
   const renderEmojiControl = (alignRight = false) => (
     <div className="emoji-anchor" ref={emojiWrapRef}>
@@ -996,9 +1253,12 @@ export function GameView({
 
   return (
     <div
-      className={`game-screen ${isDesktop ? "is-desktop" : "is-phone"} ${isShortLaptop ? "is-short-laptop" : ""} ${isTinyPhone ? "is-tiny-phone" : ""}`}
-      data-color={game.currentColor}
+      className={`game-screen ${isDesktop ? "is-desktop" : "is-phone"} ${isShortLaptop ? "is-short-laptop" : ""} ${isTinyPhone ? "is-tiny-phone" : ""} ${hasSideOpps ? "has-side-opps" : ""} ${view.pendingDraw > 0 ? "has-stack-danger" : ""}`}
+      data-color={view.currentColor ?? "none"}
     >
+      {/* Smooth ambient color-reactive glow behind the oval */}
+      <div className="ambient-color-aura" aria-hidden="true" />
+
       {/* Top chrome HUD */}
       <header className="top-chrome game-chrome">
         <div className="top-chrome-left">
@@ -1010,8 +1270,8 @@ export function GameView({
           >
             {copied ? "Copied!" : `Room ${room.code}`}
           </button>
-          {secondsLeft !== null && game.phase === "playing" && (
-            <div className={`hud-pill timer-hud ${secondsLeft <= 7 ? "urgent" : ""}`}>
+          {secondsLeft !== null && game.phase === "playing" && !view.isDealing && (
+            <div className={`hud-pill timer-hud urgency-${timerUrgency}`}>
               <span aria-hidden="true">⏱</span> {secondsLeft}s
             </div>
           )}
@@ -1023,6 +1283,15 @@ export function GameView({
         </div>
 
         <div className="top-chrome-right">
+          <button
+            type="button"
+            className="hud-pill hud-btn speed-toggle-btn"
+            onClick={toggleSpeed}
+            aria-label={`Animation speed: ${motionSpeed === "relaxed" ? "Relaxed (1x)" : "Fast (1.4x)"}. Click to switch.`}
+            title={motionSpeed === "relaxed" ? "Animation speed: Relaxed" : "Animation speed: Fast"}
+          >
+            {motionSpeed === "relaxed" ? "1x" : "1.4x"}
+          </button>
           <button
             type="button"
             className="icon-circle"
@@ -1056,8 +1325,9 @@ export function GameView({
             {orderedSeats.map((seat, idx) => {
               const pos = desktopPositions[idx] ?? { left: "50%", top: "13%" };
               const seatActive =
-                game.phase === "playing" && game.currentPlayerId === seat.id;
+                !view.isDealing && game.phase === "playing" && view.currentPlayerId === seat.id;
               const seatCatchable =
+                !view.isDealing &&
                 game.phase === "playing" &&
                 !room.you.isSpectator &&
                 game.unoVulnerablePlayerId === seat.id &&
@@ -1070,10 +1340,13 @@ export function GameView({
                 >
                   <OpponentSeat
                     seat={seat}
+                    displayCount={view.seatCounts[seat.id] ?? 0}
                     isActive={seatActive}
                     timerProgress={seatActive ? timerProgress : 1}
+                    timerUrgency={seatActive ? timerUrgency : "normal"}
                     canCatch={seatCatchable}
                     onCatch={() => {
+                      preemptIfBusy();
                       sfx.catchUno();
                       send({ type: "catch_uno" });
                     }}
@@ -1100,8 +1373,9 @@ export function GameView({
               >
                 {row.map((seat) => {
                   const seatActive =
-                    game.phase === "playing" && game.currentPlayerId === seat.id;
+                    !view.isDealing && game.phase === "playing" && view.currentPlayerId === seat.id;
                   const seatCatchable =
+                    !view.isDealing &&
                     game.phase === "playing" &&
                     !room.you.isSpectator &&
                     game.unoVulnerablePlayerId === seat.id &&
@@ -1110,10 +1384,13 @@ export function GameView({
                     <OpponentSeat
                       key={seat.id}
                       seat={seat}
+                      displayCount={view.seatCounts[seat.id] ?? 0}
                       isActive={seatActive}
                       timerProgress={seatActive ? timerProgress : 1}
+                      timerUrgency={seatActive ? timerUrgency : "normal"}
                       canCatch={seatCatchable}
                       onCatch={() => {
+                        preemptIfBusy();
                         sfx.catchUno();
                         send({ type: "catch_uno" });
                       }}
@@ -1134,15 +1411,16 @@ export function GameView({
           </div>
         )}
 
-        {/* Center piles + draw deck offset to the side + direction arrows around discard */}
+        {/* Center piles + dynamic draw-deck thickness + real discard history stack */}
         <div className="center-cluster">
           <div className="piles-stage">
             <button
               ref={drawPileRef}
               type="button"
-              className={`center-draw-btn ${canVoluntaryDraw ? "can-draw" : ""}`}
+              className={`center-draw-btn ${canVoluntaryDraw && !view.isDealing ? "can-draw" : ""}`}
               disabled={!canVoluntaryDraw && !canTakePenalty}
               onClick={() => {
+                preemptIfBusy();
                 if (canTakePenalty) {
                   sfx.penalty();
                   send({ type: "take_penalty" });
@@ -1156,71 +1434,120 @@ export function GameView({
                   ? game.pendingDrawType === "draw2"
                     ? `Take ${game.pendingDraw} cards (turn skipped)`
                     : `Take ${game.pendingDraw} cards (keep your turn)`
-                  : `Draw pile (${game.drawPileCount} left)`
+                  : `Draw pile (${view.drawPileCount} left)`
               }
             >
-              <div className="deck-layer back-2" aria-hidden="true" />
-              <div className="deck-layer back-1" aria-hidden="true" />
-              <CardBack width={pileCardW} />
-              <span className="deck-count-tag">{game.drawPileCount}</span>
+              {Array.from({ length: deckLayerCount }, (_, i) => {
+                const depth = deckLayerCount - i;
+                return (
+                  <div
+                    key={depth}
+                    className="deck-layer"
+                    aria-hidden="true"
+                    style={{
+                      transform: `translate(${-depth * 2.2}px, ${depth * 2}px) rotate(${-depth * 1.6}deg)`,
+                      zIndex: -depth,
+                    }}
+                  />
+                );
+              })}
+              <CardBack width={deckCardW} />
+              <span className="deck-count-tag">{view.drawPileCount}</span>
             </button>
 
             <div ref={discardWrapRef} className="center-discard-wrap">
               <DirectionArrows
-                direction={game.direction}
+                direction={view.direction}
                 width={arrowWidth}
                 svgRef={(el) => {
                   arrowsRef.current = el;
                 }}
               />
-              <div className="discard-under under-2" aria-hidden="true" />
-              <div className="discard-under under-1" aria-hidden="true" />
-              <div ref={discardCardRef} className="discard-top-card">
-                <Card card={game.topCard} width={pileCardW} />
-              </div>
 
-              {game.pendingDraw > 0 && (
+              {/* Real discard history cards underneath the top card (zero fake cards on turn 1!) */}
+              {underDiscardCards.map((uCard, i) => {
+                const tilt = cardTilt(uCard.id);
+                const depth = underDiscardCards.length - i;
+                return (
+                  <div
+                    key={uCard.id}
+                    className="discard-history-card"
+                    aria-hidden="true"
+                    style={{
+                      transform: `translate(${(tilt > 0 ? 1 : -1) * depth * 3.5}px, ${depth * 1.5}px) rotate(${tilt}deg)`,
+                      zIndex: i,
+                    }}
+                  >
+                    <Card card={uCard} width={pileCardW} />
+                  </div>
+                );
+              })}
+
+              {topDiscard ? (
+                <div ref={discardCardRef} className="discard-top-card" style={{ zIndex: 5 }}>
+                  <Card card={topDiscard} width={pileCardW} />
+                </div>
+              ) : (
+                <div
+                  className="discard-empty-slot"
+                  style={{ width: pileCardW, height: Math.round(pileCardW * 1.44) }}
+                  aria-hidden="true"
+                />
+              )}
+
+              {view.pendingDraw > 0 && (
                 <div
                   ref={stackBadgeRef}
                   className="stack-pop-badge"
                   style={{ ["--stack-scale" as string]: stackScale }}
                   role="alert"
                 >
-                  +{game.pendingDraw}
+                  +{view.pendingDraw}
                 </div>
               )}
             </div>
           </div>
 
-          <div
-            className="color-status-pill"
-            data-color={game.currentColor}
-            aria-label={`Current color: ${COLOR_NAME[game.currentColor]}`}
-          >
-            <ColorShape color={game.currentColor} size="14px" />
-            <span>{COLOR_NAME[game.currentColor].toUpperCase()}</span>
-          </div>
+          {view.currentColor ? (
+            <div
+              className="color-status-pill"
+              data-color={view.currentColor}
+              aria-label={`Current color: ${COLOR_NAME[view.currentColor]}`}
+            >
+              <ColorShape color={view.currentColor} size="14px" />
+              <span>{COLOR_NAME[view.currentColor].toUpperCase()}</span>
+            </div>
+          ) : (
+            <div className="color-status-pill is-dealing-pill" aria-hidden="true">
+              <span>SHUFFLING</span>
+            </div>
+          )}
 
           <div
+            key={view.isDealing ? "dealing" : isMyTurnShown ? "mine" : view.currentPlayerId ?? "wait"}
             className={`table-banner ${
-              game.pendingDraw > 0 && isMyTurn
-                ? "stack"
-                : isMyTurn
-                  ? "mine"
-                  : ""
+              view.isDealing
+                ? "dealing"
+                : view.pendingDraw > 0 && isMyTurnShown
+                  ? "stack"
+                  : isMyTurnShown
+                    ? "mine"
+                    : ""
             }`}
           >
-            {game.phase === "finished"
-              ? "GAME OVER"
-              : isMyTurn
-                ? game.pendingDraw > 0
-                  ? `STACK A ${stackCardType} OR TAKE ${game.pendingDraw}`
-                  : game.bonusCardId && !game.autoEndPending
-                    ? "PLAY OR KEEP BONUS!"
-                    : game.autoEndPending
-                      ? "ENDING TURN..."
-                      : "YOUR TURN!"
-                : `${currentSeat ? formatSeatName(currentSeat) : "..."}'s turn`}
+            {view.isDealing
+              ? "DEALING CARDS..."
+              : game.phase === "finished"
+                ? "GAME OVER"
+                : isMyTurnShown
+                  ? view.pendingDraw > 0
+                    ? `STACK A ${stackCardType} OR TAKE ${view.pendingDraw}`
+                    : game.bonusCardId && !game.autoEndPending
+                      ? "PLAY OR KEEP BONUS!"
+                      : game.autoEndPending
+                        ? "ENDING TURN..."
+                        : "YOUR TURN!"
+                  : `${shownCurrentSeat ? formatSeatName(shownCurrentSeat) : "..."}'s turn`}
           </div>
 
           {actionCue && (
@@ -1240,26 +1567,30 @@ export function GameView({
           <div className="phone-action-rail">
             {room.you.isSpectator || mySeat?.finished ? (
               renderEmojiControl(false)
-            ) : canTakePenalty ? (
+            ) : canTakePenalty && view.pendingDraw > 0 && !view.isDealing ? (
               <>
                 <button
                   type="button"
                   className="chunky-btn chunky-red take-penalty-btn"
                   onClick={() => {
+                    preemptIfBusy();
                     sfx.penalty();
                     send({ type: "take_penalty" });
                   }}
                 >
-                  TAKE {game.pendingDraw}
+                  TAKE {view.pendingDraw}
                 </button>
                 {renderEmojiControl(false)}
               </>
-            ) : canPass ? (
+            ) : canPass && isMyTurnShown && !view.isDealing ? (
               <>
                 <button
                   type="button"
                   className="chunky-btn chunky-blue action-btn-sm"
-                  onClick={() => send({ type: "pass_turn" })}
+                  onClick={() => {
+                    preemptIfBusy();
+                    send({ type: "pass_turn" });
+                  }}
                 >
                   {game.bonusCardId ? "KEEP BONUS" : "SKIP"}
                 </button>
@@ -1282,8 +1613,9 @@ export function GameView({
                 <button
                   type="button"
                   className="chunky-btn chunky-blue action-btn-sm"
-                  disabled={!canVoluntaryDraw}
+                  disabled={!canVoluntaryDraw || view.isDealing}
                   onClick={() => {
+                    preemptIfBusy();
                     sfx.drawCard();
                     send({ type: "draw_card" });
                   }}
@@ -1291,7 +1623,7 @@ export function GameView({
                   DRAW
                 </button>
                 {renderEmojiControl(false)}
-                {canCallUno && (
+                {canCallUno && !view.isDealing && (
                   <button
                     type="button"
                     className="chunky-btn chunky-red action-btn-sm"
@@ -1313,22 +1645,26 @@ export function GameView({
       <footer ref={handAreaRef} className={`hand-area ${useScrollHand ? "is-scroll" : "is-fan"}`}>
         {isDesktop && !room.you.isSpectator && !mySeat?.finished && (
           <div className="desktop-side-action left">
-            {canTakePenalty ? (
+            {canTakePenalty && view.pendingDraw > 0 && !view.isDealing ? (
               <button
                 type="button"
                 className="chunky-btn chunky-red action-btn-sm"
                 onClick={() => {
+                  preemptIfBusy();
                   sfx.penalty();
                   send({ type: "take_penalty" });
                 }}
               >
-                TAKE {game.pendingDraw}
+                TAKE {view.pendingDraw}
               </button>
-            ) : canPass ? (
+            ) : canPass && isMyTurnShown && !view.isDealing ? (
               <button
                 type="button"
                 className="chunky-btn chunky-blue action-btn-sm"
-                onClick={() => send({ type: "pass_turn" })}
+                onClick={() => {
+                  preemptIfBusy();
+                  send({ type: "pass_turn" });
+                }}
               >
                 {game.bonusCardId ? "KEEP BONUS" : "SKIP"}
               </button>
@@ -1336,8 +1672,9 @@ export function GameView({
               <button
                 type="button"
                 className="chunky-btn chunky-blue action-btn-sm"
-                disabled={!canVoluntaryDraw}
+                disabled={!canVoluntaryDraw || view.isDealing}
                 onClick={() => {
+                  preemptIfBusy();
                   sfx.drawCard();
                   send({ type: "draw_card" });
                 }}
@@ -1357,9 +1694,14 @@ export function GameView({
             You finished #{mySeat.finishPlace}! Watching the rest of the round...
           </div>
         ) : useScrollHand ? (
-          <div className="hand-scroll-track" aria-label={`Your hand (${handCount} cards)`}>
-            {game.myHand.map((card, idx) => {
-              const isPlayable = isMyTurn && playableSet.has(card.id);
+          <div
+            ref={handScrollRef}
+            className="hand-scroll-track"
+            aria-label={`Your hand (${handCount} cards)`}
+          >
+            {displayedHand.map((card, idx) => {
+              const isIncoming = incomingSet.has(card.id);
+              const isPlayableShown = !isIncoming && !view.isDealing && isMyTurnShown && playableSet.has(card.id);
               const isPending = pendingCardId === card.id;
               const isBonus = game.bonusCardId === card.id;
               return (
@@ -1373,12 +1715,13 @@ export function GameView({
                   className={[
                     "hand-card-slot",
                     "scroll-slot",
-                    isPlayable ? "is-playable" : isMyTurn ? "is-dim" : "",
+                    isIncoming ? "is-incoming" : "",
+                    isPlayableShown ? "is-playable" : isMyTurnShown && !isIncoming ? "is-dim" : "",
                     isPending ? "is-pending" : "",
                     isBonus ? "is-bonus" : "",
                   ].join(" ")}
-                  style={{ zIndex: isPlayable ? 30 + idx : idx + 1 }}
-                  aria-disabled={!isPlayable || isPending}
+                  style={{ zIndex: isPlayableShown ? 30 + idx : idx + 1 }}
+                  aria-disabled={!(isMyTurnLive && playableSet.has(card.id)) || isPending || isIncoming}
                   disabled={isPending}
                   onClick={(e) => handleCardClick(card, e.currentTarget)}
                 >
@@ -1390,8 +1733,9 @@ export function GameView({
           </div>
         ) : (
           <div className="hand-fan-track" aria-label={`Your hand (${handCount} cards)`}>
-            {game.myHand.map((card, idx) => {
-              const isPlayable = isMyTurn && playableSet.has(card.id);
+            {displayedHand.map((card, idx) => {
+              const isIncoming = incomingSet.has(card.id);
+              const isPlayableShown = !isIncoming && !view.isDealing && isMyTurnShown && playableSet.has(card.id);
               const isPending = pendingCardId === card.id;
               const isBonus = game.bonusCardId === card.id;
               const center = (handCount - 1) / 2;
@@ -1401,7 +1745,7 @@ export function GameView({
               const arcDrop =
                 Math.pow(Math.abs(offset), 1.5) *
                 (isDesktop ? (isShortLaptop ? 2.1 : 3) : isTinyPhone ? 1.4 : 2.1);
-              const lift = isPlayable ? (isDesktop ? -20 : isTinyPhone ? -12 : -16) : 0;
+              const lift = isPlayableShown ? (isDesktop ? -20 : isTinyPhone ? -12 : -16) : 0;
 
               return (
                 <button
@@ -1414,16 +1758,17 @@ export function GameView({
                   className={[
                     "hand-card-slot",
                     "fan-slot",
-                    isPlayable ? "is-playable" : isMyTurn ? "is-dim" : "",
+                    isIncoming ? "is-incoming" : "",
+                    isPlayableShown ? "is-playable" : isMyTurnShown && !isIncoming ? "is-dim" : "",
                     isPending ? "is-pending" : "",
                     isBonus ? "is-bonus" : "",
                   ].join(" ")}
                   style={{
                     marginLeft: idx === 0 ? 0 : `${fanOverlap}px`,
-                    zIndex: isPlayable ? 25 + idx : idx + 1,
+                    zIndex: isPlayableShown ? 25 + idx : idx + 1,
                     transform: `translateY(${arcDrop + lift}px) rotate(${angle}deg)`,
                   }}
-                  aria-disabled={!isPlayable || isPending}
+                  aria-disabled={!(isMyTurnLive && playableSet.has(card.id)) || isPending || isIncoming}
                   disabled={isPending}
                   onClick={(e) => handleCardClick(card, e.currentTarget)}
                 >
@@ -1437,7 +1782,7 @@ export function GameView({
 
         {isDesktop && !room.you.isSpectator && !mySeat?.finished && (
           <div className="desktop-side-action right">
-            {canCallUno && (
+            {canCallUno && !view.isDealing && (
               <button
                 type="button"
                 className="chunky-btn chunky-red action-btn-sm"
@@ -1466,28 +1811,20 @@ export function GameView({
             style={{ left: `${14 + ((idx * 19) % 68)}%` }}
           >
             <span className="rx-emoji">{rx.emoji}</span>
-            <span>{rx.playerName}</span>
+            <span className="rx-name">{rx.playerName}</span>
           </div>
         ))}
       </div>
 
-      {/* Wild / +4 Color Picker */}
-      {(pendingWildCard || (isMyTurn && game.awaitingColorChoice)) && (
+      {/* Wild Color Picker */}
+      {(pendingWildCard || (isMyTurnLive && game.awaitingColorChoice)) && (
         <ColorPicker
-          title="PICK A COLOR"
           onPick={handleColorPick}
-          onCancel={
-            pendingWildCard
-              ? () => {
-                  lastClickOriginRef.current = null;
-                  setPendingWildCard(null);
-                }
-              : undefined
-          }
+          onCancel={pendingWildCard ? () => setPendingWildCard(null) : undefined}
         />
       )}
 
-      {/* Results screen */}
+      {/* Results Overlay */}
       {game.phase === "finished" && (
         <ResultsModal
           room={room}

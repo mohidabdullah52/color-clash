@@ -63,9 +63,63 @@ function tone(
   osc.stop(now + duration + 0.02);
 }
 
+let lastTickMs = 0;
+
+function noiseBurst(duration: number, filterFreq: number, gainPeak: number, delay = 0) {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const sampleCount = Math.max(128, Math.floor(ctx.sampleRate * duration));
+  const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.value = filterFreq;
+  filter.Q.value = 1.6;
+  const gain = ctx.createGain();
+  const now = ctx.currentTime + delay;
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(gainPeak, now + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(now);
+  src.stop(now + duration + 0.02);
+}
+
 export const sfx = {
   playCard() {
-    tone(320, 0.09, "triangle", 0.09, 0, 520);
+    tone(320, 0.09, "triangle", 0.08, 0, 520);
+  },
+  cardLand(heavy = false) {
+    noiseBurst(heavy ? 0.09 : 0.055, heavy ? 520 : 1200, heavy ? 0.14 : 0.08);
+    tone(heavy ? 115 : 190, heavy ? 0.14 : 0.06, "triangle", heavy ? 0.11 : 0.05, 0, heavy ? 62 : 110);
+  },
+  cardFlip() {
+    noiseBurst(0.065, 2200, 0.045);
+  },
+  dealTick(index = 0) {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (now - lastTickMs < 55) return;
+    lastTickMs = now;
+    noiseBurst(0.036, index % 2 === 0 ? 1800 : 1450, 0.05);
+  },
+  reshuffle() {
+    for (let i = 0; i < 5; i++) {
+      noiseBurst(0.045, 1300 + i * 240, 0.055, i * 0.065);
+    }
+  },
+  invalidTap() {
+    tone(155, 0.085, "triangle", 0.07, 0, 105);
+  },
+  colorBurst() {
+    tone(520, 0.12, "sine", 0.06, 0, 780);
+    tone(780, 0.18, "triangle", 0.05, 0.05, 1040);
   },
   drawCard() {
     tone(480, 0.08, "sine", 0.06, 0, 260);
