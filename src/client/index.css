@@ -36,14 +36,11 @@ body {
   font-family: var(--font-body);
   font-weight: 800;
   color: #ffffff;
-  background-color: var(--bg-deep);
-  background-image: radial-gradient(
-    ellipse at 50% 42%,
-    #3574ff 0%,
-    #2152dc 38%,
-    #1b34a6 74%,
-    #14216c 100%
-  );
+  background-color: #7eb8ff;
+  background-image: url("/bg-pastel-waves.jpg");
+  background-position: center top;
+  background-size: cover;
+  background-repeat: no-repeat;
   background-attachment: fixed;
   overflow-x: hidden;
   user-select: none;
@@ -553,12 +550,12 @@ button:disabled {
 .home-panel {
   width: 100%;
   max-width: 360px;
-  background: rgba(82, 114, 240, 0.34);
-  border: 2px solid rgba(255, 255, 255, 0.48);
+  background: rgba(34, 52, 138, 0.56);
+  border: 2.5px solid rgba(255, 255, 255, 0.72);
   border-radius: 28px;
   padding: 20px 18px 22px;
-  box-shadow: 0 18px 36px rgba(10, 16, 66, 0.35);
-  backdrop-filter: blur(10px);
+  box-shadow: 0 18px 36px rgba(10, 16, 66, 0.32);
+  backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -609,12 +606,15 @@ button:disabled {
 
 .subtle-link {
   border: none;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.85);
+  background: rgba(24, 38, 108, 0.48);
+  padding: 5px 12px;
+  border-radius: 999px;
+  color: #ffffff;
   font-size: 13px;
   font-weight: 800;
   text-decoration: underline;
   text-underline-offset: 3px;
+  backdrop-filter: blur(4px);
 }
 
 .home-join-bar {
@@ -709,7 +709,9 @@ button:disabled {
   font-family: var(--font-display);
   font-size: clamp(28px, 6vw, 34px);
   letter-spacing: 0.03em;
-  text-shadow: 0 4px 0 rgba(12, 20, 80, 0.45);
+  -webkit-text-stroke: 1.5px rgba(24, 34, 92, 0.72);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 rgba(18, 28, 86, 0.65);
 }
 
 .lobby-copy-btn {
@@ -733,19 +735,20 @@ button:disabled {
   align-items: center;
   gap: 10px;
   padding: 4px 12px;
-  background: rgba(92, 130, 248, 0.34);
-  border: 2px solid rgba(255, 255, 255, 0.56);
+  background: rgba(34, 52, 138, 0.56);
+  border: 2px solid rgba(255, 255, 255, 0.72);
   border-radius: 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 10px rgba(16, 26, 78, 0.2);
+  backdrop-filter: blur(8px);
   text-align: left;
 }
 
 .lobby-seat-row.empty {
   justify-content: center;
   border-style: dashed;
-  border-color: rgba(255, 255, 255, 0.46);
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.9);
+  border-color: rgba(255, 255, 255, 0.72);
+  background: rgba(34, 52, 138, 0.34);
+  color: #ffffff;
   font-size: 15px;
   font-weight: 800;
 }
@@ -835,8 +838,12 @@ button:disabled {
 .lobby-waiting-note {
   text-align: center;
   font-size: 14px;
-  color: rgba(255, 255, 255, 0.85);
-  padding: 10px;
+  color: #ffffff;
+  background: rgba(24, 38, 108, 0.56);
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  border-radius: 14px;
+  backdrop-filter: blur(6px);
+  padding: 10px 14px;
 }
 
 /* ============================================================
@@ -952,8 +959,9 @@ button:disabled {
   width: min(86vw, 350px);
   height: min(64%, 390px);
   transform: translate(-50%, -46%);
-  border: 5px solid rgba(255, 255, 255, 0.16);
+  border: 5px solid rgba(255, 255, 255, 0.52);
   border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(24, 38, 108, 0.14), inset 0 0 0 1px rgba(24, 38, 108, 0.14), 0 8px 28px rgba(24, 38, 108, 0.16);
   pointer-events: none;
 }
 
@@ -1344,6 +1352,7 @@ button:disabled {
   transform: translate(-50%, -50%);
   pointer-events: none;
   z-index: -2;
+  filter: drop-shadow(0 2px 4px rgba(18, 28, 86, 0.35));
 }
 
 .direction-arrows.ccw {
@@ -1529,8 +1538,10 @@ button:disabled {
   font-family: var(--font-display);
   font-size: 22px;
   letter-spacing: 0.03em;
-  color: rgba(255, 255, 255, 0.94);
-  text-shadow: 0 3px 0 rgba(12, 18, 70, 0.5);
+  color: #ffffff;
+  -webkit-text-stroke: 2px rgba(20, 30, 88, 0.8);
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 rgba(20, 30, 88, 0.72), 0 6px 14px rgba(16, 24, 70, 0.35);
   text-align: center;
 }
 .table-banner.dealing {
